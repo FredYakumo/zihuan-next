@@ -28,6 +28,9 @@ pub struct MessageRecordInput<'a> {
     pub message_id: &'a str,
     pub sender_id: &'a str,
     pub sender_name: &'a str,
+    /// Who the message was addressed to, when it is a reply rather than a broadcast.
+    pub reply_to_sender_id: Option<&'a str>,
+    pub reply_to_sender_name: Option<&'a str>,
     pub group_id: Option<&'a str>,
     pub group_name: Option<&'a str>,
     pub messages: &'a [Message],
@@ -48,6 +51,8 @@ struct MessageRecordRow {
     message_id: String,
     sender_id: String,
     sender_name: String,
+    reply_to_sender_id: Option<String>,
+    reply_to_sender_name: Option<String>,
     send_time: String,
     group_id: Option<String>,
     group_name: Option<String>,
@@ -73,6 +78,18 @@ fn prepare_message_record(input: &MessageRecordInput<'_>) -> Result<MessageRecor
     let sender_name = truncate_field_if_needed(
         "sender_name",
         input.sender_name.to_string(),
+        SENDER_NAME_MAX_CHARS,
+        &message_id,
+    );
+    let reply_to_sender_id = truncate_optional_field_if_needed(
+        "reply_to_sender_id",
+        input.reply_to_sender_id.map(ToOwned::to_owned),
+        SENDER_ID_MAX_CHARS,
+        &message_id,
+    );
+    let reply_to_sender_name = truncate_optional_field_if_needed(
+        "reply_to_sender_name",
+        input.reply_to_sender_name.map(ToOwned::to_owned),
         SENDER_NAME_MAX_CHARS,
         &message_id,
     );
@@ -125,6 +142,8 @@ fn prepare_message_record(input: &MessageRecordInput<'_>) -> Result<MessageRecor
         message_id,
         sender_id,
         sender_name,
+        reply_to_sender_id,
+        reply_to_sender_name,
         group_id,
         group_name,
         at_target_list,
@@ -135,8 +154,8 @@ fn prepare_message_record(input: &MessageRecordInput<'_>) -> Result<MessageRecor
 
 const INSERT_MESSAGE_RECORD_SQL: &str = r#"
     INSERT INTO message_record
-    (message_id, sender_id, sender_name, send_time, group_id, group_name, content, at_target_list, media_json, raw_message_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (message_id, sender_id, sender_name, reply_to_sender_id, reply_to_sender_name, send_time, group_id, group_name, content, at_target_list, media_json, raw_message_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
 
 async fn insert_message_record_mysql(
@@ -149,6 +168,8 @@ async fn insert_message_record_mysql(
             .bind(&row.message_id)
             .bind(&row.sender_id)
             .bind(&row.sender_name)
+            .bind(row.reply_to_sender_id.as_deref())
+            .bind(row.reply_to_sender_name.as_deref())
             .bind(&row.send_time)
             .bind(&row.group_id)
             .bind(&row.group_name)
@@ -172,6 +193,8 @@ async fn insert_message_record_sqlite(
             .bind(&row.message_id)
             .bind(&row.sender_id)
             .bind(&row.sender_name)
+            .bind(row.reply_to_sender_id.as_deref())
+            .bind(row.reply_to_sender_name.as_deref())
             .bind(&row.send_time)
             .bind(&row.group_id)
             .bind(&row.group_name)
@@ -395,6 +418,20 @@ pub fn persist_message_event(
     rdb_pool: Option<&RelationalDbConnection>,
     redis_ref: Option<&Arc<RedisConfig>>,
 ) -> Result<()> {
+    persist_message_event_with_reply_target(event, rdb_pool, redis_ref, None, None)
+}
+
+/// Archive one message event, recording who it was addressed to when known.
+///
+/// `reply_to_sender_id` identifies the recipient of a direct reply (not the group). It is
+/// deliberately separate from `sender_id`, which is always the author of the message.
+pub fn persist_message_event_with_reply_target(
+    event: &MessageEvent,
+    rdb_pool: Option<&RelationalDbConnection>,
+    redis_ref: Option<&Arc<RedisConfig>>,
+    reply_to_sender_id: Option<&str>,
+    reply_to_sender_name: Option<&str>,
+) -> Result<()> {
     cache_message_snapshot(event);
 
     let message_id = event.message_id.to_string();
@@ -437,6 +474,8 @@ pub fn persist_message_event(
         message_id: &message_id,
         sender_id: &sender_id,
         sender_name: &sender_name,
+        reply_to_sender_id,
+        reply_to_sender_name,
         group_id: group_id.as_deref(),
         group_name: event.group_name.as_deref(),
         messages: &event.message_list,
@@ -468,6 +507,8 @@ pub fn persist_qq_message_list(
         message_id: &message_id,
         sender_id: &sender_id,
         sender_name: &sender_name,
+        reply_to_sender_id: None,
+        reply_to_sender_name: None,
         group_id: group_id.as_deref(),
         group_name: group_name.as_deref(),
         messages,

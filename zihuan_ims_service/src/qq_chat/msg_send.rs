@@ -259,9 +259,15 @@ pub(crate) fn send_direct_text_reply(
     max_message_length: usize,
     reply_batch_builder: Option<&QqChatServiceReplyBatchBuilder>,
 ) -> Result<()> {
+    let reply_target_name = if sender_card.trim().is_empty() {
+        sender_name
+    } else {
+        sender_card
+    };
     let persistence = crate::storage::qq_chat_session_store::build_outbound_persistence(
         rdb_pool, group_name, bot_name,
-    );
+    )
+    .with_reply_target(sender_id, reply_target_name);
     let reply_result = build_reply_result(
         text,
         is_group,

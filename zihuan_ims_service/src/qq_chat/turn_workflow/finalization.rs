@@ -95,6 +95,22 @@ pub(crate) fn deliver_reply(
         trace.record_reply_send(false, false, &format_output.batches);
         Vec::new()
     } else {
+        let reply_target_name = if event.sender.card.trim().is_empty() {
+            event.sender.nickname.as_str()
+        } else {
+            event.sender.card.as_str()
+        };
+        // A Planer send has no inbound member; only an ordinary turn knows its addressee.
+        let persistence = crate::storage::qq_chat_session_store::build_outbound_persistence(
+            ctx.rdb_pool,
+            event.group_name.as_deref(),
+            ctx.bot_name,
+        );
+        let persistence = if ctx.planer.is_none() {
+            persistence.with_reply_target(sender_id, reply_target_name)
+        } else {
+            persistence
+        };
         let send_ctx = QqChatServiceSendContext {
             adapter: ctx.adapter,
             target_id,
@@ -103,11 +119,7 @@ pub(crate) fn deliver_reply(
             bot_id,
             bot_name: ctx.bot_name,
             mention_target_id: None,
-            persistence: crate::storage::qq_chat_session_store::build_outbound_persistence(
-                ctx.rdb_pool,
-                event.group_name.as_deref(),
-                ctx.bot_name,
-            ),
+            persistence,
             max_text_chars: ctx.max_message_length,
         };
         // An ordinary turn and a Planer send task share this exact delivery path: same

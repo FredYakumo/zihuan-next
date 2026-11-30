@@ -11,6 +11,7 @@
 
 mod context_turn;
 mod dream_memory;
+mod message_record;
 mod privilege_auth;
 mod rate_limit;
 mod role_avatar;
@@ -30,6 +31,7 @@ pub(crate) async fn run_mysql(conn: &mut MySqlConnection) -> Result<()> {
     Ok(()) }).await?;
     rate_limit::ensure_schema_mysql(conn).await?;
     context_turn::ensure_columns_mysql(conn).await?;
+    message_record::ensure_columns_mysql(conn).await?;
     super::migration_task::tracked(
         "迁移旧角色头像（MySQL）",
         role_avatar::migrate_table_mysql(conn),
@@ -46,6 +48,7 @@ pub(crate) async fn run_sqlite(conn: &mut SqliteConnection) -> Result<()> {
     Ok(()) }).await?;
     rate_limit::ensure_schema_sqlite(conn).await?;
     context_turn::ensure_columns_sqlite(conn).await?;
+    message_record::ensure_columns_sqlite(conn).await?;
     super::migration_task::tracked(
         "迁移旧角色头像（SQLite）",
         role_avatar::migrate_table_sqlite(conn),

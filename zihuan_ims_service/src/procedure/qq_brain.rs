@@ -300,6 +300,7 @@ impl QqBrain {
                         is_group,
                         false,
                     ),
+                    Some(bot_id.to_string()),
                 ),
                 tool_quota.clone(),
             ));

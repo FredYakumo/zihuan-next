@@ -255,6 +255,14 @@ In the message you send, the following placeholders will be replaced with other 
 - [Image: media_id=media_id]: same syntax as [Image media_id=media_id]
 - [no_reply]: you choose to decline, or not reply to this person's message";
 
+/// How to choose the vocative for the person being answered.
+///
+/// Person memories are per-QQ-id, but the brain also sees its own earlier messages. Without an
+/// explicit rule it can mistake a name it used for someone else (notably the owner's `主人`) for
+/// the current sender's name.
+const ADDRESSING_RULE: &str = "\
+When you address the current sender, use the preferred_name from that sender's own [QQ Identity Memories] entry when one exists; otherwise use their group nickname or `你`. Never transfer another person's preferred_name to the current sender because you or someone else used it earlier: an earlier line addressed someone else, and `[self]` marks your own messages as style reference only. A preferred_name such as `主人` may still be used when speaking about that person in the third person, but not as a vocative for a different person.";
+
 /// Group-turn addition to the system prompt.
 const GROUP_REPLY_TARGET_RULE: &str =
     "- When you need to quote a QQ message in a group chat, call `reply_message` to set the reply target.";
@@ -274,7 +282,8 @@ fn build_common_system_rules(
          When dealing with knowledge, objects, or impressions of a person, event, or thing, you must search the memories first.\n\
          People are identified only by QQ ID. Names, nicknames and aliases never prove two accounts are the same person. Respect recalled person guidelines and applicable behavioral instructions. When necessary, you need to manage memory updates, especially when retrieved memories do not match facts from the current event or external data.\n\
          You will often need to update outdated memories.\n\
-         Messages prefixed with `[User-STEER Message]` arrive while you are already working on a task. They are supplementary input: finish the current task first, then address them. Do not abandon the current task and do not end the turn just to answer a steer message.\n",
+         Messages prefixed with `[User-STEER Message]` arrive while you are already working on a task. They are supplementary input: finish the current task first, then address them. Do not abandon the current task and do not end the turn just to answer a steer message.\n\
+         {ADDRESSING_RULE}\n",
     );
 
     let tool_lines = build_tool_instruction_rules(default_tools_enabled);
