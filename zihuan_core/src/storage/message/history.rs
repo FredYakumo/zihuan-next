@@ -18,7 +18,7 @@ const HISTORY_CHUNK_FETCH_MULTIPLIER: u32 = 8;
 const MYSQL_QUERY_TIMEOUT_SECS: u64 = 30;
 
 const USER_HISTORY_SQL: &str = r#"
-    SELECT id, message_id, sender_id, sender_name, send_time, content
+    SELECT id, message_id, sender_id, sender_name, reply_to_sender_id, reply_to_sender_name, send_time, content
     FROM message_record
     WHERE sender_id = ?
     ORDER BY send_time DESC, id DESC
@@ -26,7 +26,7 @@ const USER_HISTORY_SQL: &str = r#"
     "#;
 
 const USER_HISTORY_WITH_GROUP_SQL: &str = r#"
-    SELECT id, message_id, sender_id, sender_name, send_time, content
+    SELECT id, message_id, sender_id, sender_name, reply_to_sender_id, reply_to_sender_name, send_time, content
     FROM message_record
     WHERE sender_id = ? AND group_id = ?
     ORDER BY send_time DESC, id DESC
@@ -34,7 +34,7 @@ const USER_HISTORY_WITH_GROUP_SQL: &str = r#"
     "#;
 
 const GROUP_HISTORY_SQL: &str = r#"
-    SELECT id, message_id, sender_id, sender_name, send_time, content
+    SELECT id, message_id, sender_id, sender_name, reply_to_sender_id, reply_to_sender_name, send_time, content
     FROM message_record
     WHERE group_id = ?
     ORDER BY send_time DESC, id DESC
@@ -47,6 +47,8 @@ pub(crate) struct MessageHistoryChunkRow {
     pub message_id: String,
     pub sender_id: String,
     pub sender_name: String,
+    pub reply_to_sender_id: Option<String>,
+    pub reply_to_sender_name: Option<String>,
     pub send_time: NaiveDateTime,
     pub content: String,
 }
@@ -58,6 +60,9 @@ pub struct MessageHistoryRecord {
     pub message_id: String,
     pub sender_id: String,
     pub sender_name: String,
+    /// Who the author addressed this message to, when it is a reply rather than a broadcast.
+    pub reply_to_sender_id: Option<String>,
+    pub reply_to_sender_name: Option<String>,
     pub send_time: NaiveDateTime,
     pub content: String,
 }
@@ -84,6 +89,8 @@ pub(crate) fn message_history_chunk_row_from_row(row: MySqlRow) -> MessageHistor
         message_id: row.get("message_id"),
         sender_id: row.get("sender_id"),
         sender_name: row.get("sender_name"),
+        reply_to_sender_id: row.get("reply_to_sender_id"),
+        reply_to_sender_name: row.get("reply_to_sender_name"),
         send_time: row.get("send_time"),
         content: row.get("content"),
     }
@@ -119,7 +126,8 @@ pub(crate) fn aggregate_history_rows_with_cursor(
             }
             Some(_) => {
                 if let Some(mut finished) = current.take() {
-                    finished.content = chunk_buffer.into_iter().collect::<String>();
+                    let content = chunk_buffer.into_iter().collect::<String>();
+                    finished.content = sanitize_message_content(&content);
                     aggregated.push(finished);
                     if aggregated.len() == message_limit {
                         return (aggregated, last_consumed);
@@ -132,6 +140,8 @@ pub(crate) fn aggregate_history_rows_with_cursor(
                     message_id: row.message_id,
                     sender_id: row.sender_id,
                     sender_name: row.sender_name,
+                    reply_to_sender_id: row.reply_to_sender_id.clone(),
+                    reply_to_sender_name: row.reply_to_sender_name.clone(),
                     send_time: row.send_time,
                     content: String::new(),
                 });
@@ -143,6 +153,8 @@ pub(crate) fn aggregate_history_rows_with_cursor(
                     message_id: row.message_id,
                     sender_id: row.sender_id,
                     sender_name: row.sender_name,
+                    reply_to_sender_id: row.reply_to_sender_id.clone(),
+                    reply_to_sender_name: row.reply_to_sender_name.clone(),
                     send_time: row.send_time,
                     content: String::new(),
                 });
@@ -151,7 +163,8 @@ pub(crate) fn aggregate_history_rows_with_cursor(
     }
 
     if let Some(mut finished) = current {
-        finished.content = chunk_buffer.into_iter().collect::<String>();
+        let content = chunk_buffer.into_iter().collect::<String>();
+        finished.content = sanitize_message_content(&content);
         aggregated.push(finished);
     }
 
@@ -202,7 +215,29 @@ where
     Ok(result?)
 }
 
-pub(crate) fn format_history_messages(mut records: Vec<MessageHistoryRecord>) -> Vec<String> {
+/// Drops a legacy reply marker whose target was never recorded (`[Reply of message ID 0]`).
+///
+/// Older rows stored the rendered reply segment as message content, so the marker can survive
+/// in history even though it identifies no recipient.
+pub fn sanitize_message_content(content: &str) -> String {
+    let Some(rest) = content.trim_start().strip_prefix("[Reply of message ID 0]") else {
+        return content.to_string();
+    };
+    rest.trim_start().to_string()
+}
+
+pub(crate) fn format_history_messages(records: Vec<MessageHistoryRecord>) -> Vec<String> {
+    format_history_messages_for_viewer(records, None)
+}
+
+/// Renders history for one viewer, marking the viewer's own messages and reply addressees.
+///
+/// `[self]` means the line was authored by the bot itself. It is a style reference only: it
+/// must never be read as evidence that the current sender is the person addressed in that line.
+pub fn format_history_messages_for_viewer(
+    mut records: Vec<MessageHistoryRecord>,
+    self_id: Option<&str>,
+) -> Vec<String> {
     if records.is_empty() {
         return Vec::new();
     }
@@ -213,8 +248,28 @@ pub(crate) fn format_history_messages(mut records: Vec<MessageHistoryRecord>) ->
     let mut previous_send_time = None;
 
     for record in records {
-        let body =
-            format!("{}({})说: \"{}\"", record.sender_name, record.sender_id, record.content);
+        let self_prefix = match self_id {
+            Some(id) if id == record.sender_id.as_str() => "[self] ",
+            _ => "",
+        };
+        let reply_suffix = match (
+            record.reply_to_sender_id.as_deref().map(str::trim).filter(|id| !id.is_empty()),
+            record
+                .reply_to_sender_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty()),
+        ) {
+            (Some(id), Some(name)) => format!(" → {name}({id})"),
+            (Some(id), None) => format!(" → {id}"),
+            _ => String::new(),
+        };
+        let body = format!(
+            "{self_prefix}{}({}){reply_suffix} 说: \"{}\"",
+            record.sender_name,
+            record.sender_id,
+            sanitize_message_content(&record.content)
+        );
 
         let rendered = match previous_send_time {
             None => format!("[{}] {}", record.send_time.format(HISTORY_TIME_FORMAT), body),
@@ -413,6 +468,8 @@ pub fn load_group_history_records_rdb(
                         message_id: row.try_get("message_id")?,
                         sender_id: row.try_get("sender_id")?,
                         sender_name: row.try_get("sender_name")?,
+                        reply_to_sender_id: row.try_get("reply_to_sender_id")?,
+                        reply_to_sender_name: row.try_get("reply_to_sender_name")?,
                         send_time: row.try_get("send_time")?,
                         content: row.try_get("content")?,
                     })
@@ -522,7 +579,7 @@ impl SearchMessagesQueryBuilder {
         };
 
         let sql = format!(
-            "SELECT id, message_id, sender_id, sender_name, send_time, content FROM message_record {where_sql} {order} LIMIT ?"
+            "SELECT id, message_id, sender_id, sender_name, reply_to_sender_id, reply_to_sender_name, send_time, content FROM message_record {where_sql} {order} LIMIT ?"
         );
         params.push(history_query_row_limit(self.limit).to_string());
 

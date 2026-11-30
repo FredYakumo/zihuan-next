@@ -129,7 +129,13 @@ pub struct ReplyMessage {
 
 impl fmt::Display for ReplyMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[Reply of message ID {}]", self.id)
+        // A missing/zero id references no message; rendering it would only leak a meaningless
+        // marker into the prompt and into stored content.
+        let id = self.id.trim();
+        if id.is_empty() || id == "0" {
+            return Ok(());
+        }
+        write!(f, "[Reply of message ID {id}]")
     }
 }
 

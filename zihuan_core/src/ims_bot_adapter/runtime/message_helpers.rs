@@ -18,7 +18,7 @@ use crate::ims_bot_adapter::runtime::ws_action::{
     response_message_id, response_success, ws_send_action,
 };
 use crate::nlp::{PunctuationSegmenter, TextSegmenter};
-use crate::storage::message::record_write::persist_message_event;
+use crate::storage::message::record_write::persist_message_event_with_reply_target;
 use crate::storage::RedisConfig;
 use log::{info, warn};
 use std::sync::Arc;
@@ -33,6 +33,22 @@ pub struct OutboundMessagePersistence {
     pub redis_ref: Option<Arc<RedisConfig>>,
     pub group_name: Option<String>,
     pub sender_name: Option<String>,
+    /// Who this outbound message is addressed to. `None` for broadcasts and system notices.
+    pub reply_to_sender_id: Option<String>,
+    pub reply_to_sender_name: Option<String>,
+}
+
+impl OutboundMessagePersistence {
+    /// Records the addressee of a direct reply, so history can distinguish it from a broadcast.
+    pub fn with_reply_target(mut self, sender_id: &str, sender_name: &str) -> Self {
+        let sender_id = sender_id.trim();
+        if !sender_id.is_empty() {
+            self.reply_to_sender_id = Some(sender_id.to_string());
+            let sender_name = sender_name.trim();
+            self.reply_to_sender_name = (!sender_name.is_empty()).then(|| sender_name.to_string());
+        }
+        self
+    }
 }
 
 fn build_outbound_event(
@@ -117,9 +133,13 @@ fn persist_outbound_messages(
         return;
     };
 
-    if let Err(error) =
-        persist_message_event(&event, persistence.rdb_pool.as_ref(), persistence.redis_ref.as_ref())
-    {
+    if let Err(error) = persist_message_event_with_reply_target(
+        &event,
+        persistence.rdb_pool.as_ref(),
+        persistence.redis_ref.as_ref(),
+        persistence.reply_to_sender_id.as_deref(),
+        persistence.reply_to_sender_name.as_deref(),
+    ) {
         warn!(
             "{LOG_PREFIX} Failed to persist outbound {} message {}: {}",
             message_type.as_str(),

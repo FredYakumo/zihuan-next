@@ -130,5 +130,7 @@ pub(crate) fn build_outbound_persistence(
         redis_ref: None,
         group_name: group_name.map(ToOwned::to_owned),
         sender_name: Some(sender_name.to_string()),
+        reply_to_sender_id: None,
+        reply_to_sender_name: None,
     }
 }

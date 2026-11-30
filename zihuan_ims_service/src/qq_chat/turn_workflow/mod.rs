@@ -134,6 +134,9 @@ pub(crate) fn build_format_output<'a>(
     inference_event: &MessageEvent,
     shared_runtime_values: Arc<Mutex<HashMap<String, DataValue>>>,
 ) -> QqFormatOutput<'a> {
+    let trigger_message_id = inference_event.message_id.trim();
+    let trigger_message_id = (!trigger_message_id.is_empty() && trigger_message_id != "0")
+        .then(|| trigger_message_id.to_string());
     QqFormatOutput::new(QqFormatOutputContext {
         trace,
         identity: Some(QqChatTurnIdentity {
@@ -148,8 +151,7 @@ pub(crate) fn build_format_output<'a>(
         bot_id: bot_id.to_string(),
         bot_name: ctx.bot_name.to_string(),
         max_message_length: ctx.max_message_length,
-        trigger_message_id: (!inference_event.message_id.is_empty())
-            .then(|| inference_event.message_id.clone()),
+        trigger_message_id,
         rdb_pool: ctx.rdb_pool.cloned(),
         reply_batch_builder: ctx.reply_batch_builder,
         extra_media: ctx.planer.map(|planer| planer.media_map()).unwrap_or_default(),

@@ -550,8 +550,15 @@ fn resolve_reply_message(
         Some(QqChatServiceReplyDirective::TriggerMessage) => trigger_message_id,
         None => None,
     }?;
+    let message_id = message_id.trim();
+    if message_id.is_empty() || message_id == "0" {
+        return None;
+    }
 
-    Some(ReplyMessage { id: message_id, message_source: None })
+    Some(ReplyMessage {
+        id: message_id.to_string(),
+        message_source: None,
+    })
 }
 
 /// Batch segments so each text unit becomes its own outgoing message. Mention segments

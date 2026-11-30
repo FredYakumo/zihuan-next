@@ -92,6 +92,7 @@ pub(crate) fn run(turn: TurnContext<'_>) -> Result<QqChatServiceTurnResult> {
                 user_input: turn.current_message.clone(),
                 window_count: turn.role_config.group_message_window_count,
                 confirmed: &turn.service.group_message_window_confirmed,
+                self_id: turn.bot_id.to_string(),
             })
         })
     } else {

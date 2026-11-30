@@ -85,6 +85,7 @@ pub fn build_info_brain_tools(
         tools.push(Box::new(GetRecentGroupMessagesTool::new(
             rdb_pool.clone(),
             dashboard_target.clone(),
+            None,
         )));
     }
 

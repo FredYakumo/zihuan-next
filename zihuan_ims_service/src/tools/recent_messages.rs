@@ -6,7 +6,9 @@ use zihuan_core::agent::tools::Tool;
 use zihuan_core::data_refs::RelationalDbConnection;
 use zihuan_core::error::{Error, Result};
 use zihuan_core::model_inference::llm::tooling::FunctionTool;
-use zihuan_core::storage::message::history::{load_group_history, load_user_history};
+use zihuan_core::storage::message::history::{
+    format_history_messages_for_viewer, load_group_history_records, load_user_history,
+};
 use zihuan_core::utils::json_utils::optional_string_argument;
 
 use super::common::{sanitize_positive_limit, StaticFunctionToolSpec, ToolNotificationTarget};
@@ -17,14 +19,16 @@ const MAX_HISTORY_TOOL_LIMIT: i64 = 50;
 pub(crate) struct GetRecentGroupMessagesTool {
     rdb_pool: Option<RelationalDbConnection>,
     notification_target: ToolNotificationTarget,
+    self_id: Option<String>,
 }
 
 impl GetRecentGroupMessagesTool {
     pub(crate) fn new(
         rdb_pool: Option<RelationalDbConnection>,
         notification_target: ToolNotificationTarget,
+        self_id: Option<String>,
     ) -> Self {
-        Self { rdb_pool, notification_target }
+        Self { rdb_pool, notification_target, self_id }
     }
 }
 
@@ -88,10 +92,12 @@ impl Tool for GetRecentGroupMessagesTool {
                     "rdb_pool must be a MySQL connection".to_string(),
                 ));
             };
-            let items = load_group_history(mysql, group_id, limit as u32)?;
+            let records = load_group_history_records(mysql, group_id, limit as u32)?;
+            let items = format_history_messages_for_viewer(records, self.self_id.as_deref());
             Ok(serde_json::json!({
                 "ok": true,
                 "messages": items,
+                "note": "Lines prefixed [self] are your own earlier messages; they are style reference only and do not identify the current sender.",
             }))
         })();
 
