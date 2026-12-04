@@ -12,3 +12,4 @@
 
 - **Read the project documentation** in `documents/` before making changes.
 - **Do not automatically update the document.** Unless I have assigned the task of updating the document, do not automatically make changes to the document when the task is completed.
+- **Do not automatically write comment.** Unless I have assigned the task of updating the comment, do not automatically write comment in the code.
