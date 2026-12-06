@@ -71,6 +71,57 @@ pub async fn install(request: InstallComponentRequest, depot: &mut Depot, res: &
     res.render(Json(json!({"accepted": true, "task_id": task_id, "component": accepted})));
 }
 
+#[derive(Serialize)]
+pub struct ReleaseInfo {
+    pub tag_name: String,
+    pub name: Option<String>,
+    pub prerelease: bool,
+    pub published_at: Option<String>,
+}
+
+/// Lists the GitHub releases of zihuan-next so the install form can offer the
+/// published versions instead of a free-text version field.
+#[handler]
+pub async fn list_releases(res: &mut Response) {
+    let result = async {
+        let client = download_client()?;
+        let releases: Value = client
+            .get("https://api.github.com/repos/FredYakumo/zihuan-next/releases?per_page=100")
+            .timeout(std::time::Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .error_for_status()
+            .map_err(|error| error.to_string())?
+            .json()
+            .await
+            .map_err(|error| error.to_string())?;
+        let releases = releases
+            .as_array()
+            .ok_or("GitHub 发布列表格式不正确")?
+            .iter()
+            .filter_map(|release| {
+                let tag = release["tag_name"].as_str()?.to_string();
+                Some(ReleaseInfo {
+                    tag_name: tag,
+                    name: release["name"].as_str().map(ToOwned::to_owned),
+                    prerelease: release["prerelease"].as_bool().unwrap_or(false),
+                    published_at: release["published_at"].as_str().map(ToOwned::to_owned),
+                })
+            })
+            .collect::<Vec<_>>();
+        if releases.is_empty() {
+            return Err("仓库还没有已发布的版本".into());
+        }
+        Ok::<_, String>(releases)
+    }
+    .await;
+    match result {
+        Ok(releases) => res.render(Json(releases)),
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
 async fn install_impl(
     component: &mut ComponentRecord,
     request: &InstallComponentRequest,
@@ -124,7 +175,7 @@ async fn install_impl(
         .await
         .map_err(|error| error.to_string())?;
     let source = metadata.get("source").and_then(Value::as_str).unwrap_or("");
-    let result = prepare_release(source, &request.version, &release_dir, metadata).await;
+    let result = prepare_release(source, &request.version, &release_dir).await;
     if let Err(error) = result {
         let _ = tokio::fs::remove_dir_all(&release_dir).await;
         return Err(error);
@@ -156,26 +207,26 @@ async fn install_impl(
     set_running(component, true).await
 }
 
+/// Builds the HTTP client used to download GitHub releases, applying the
+/// proxy configured in the 运行环境 settings when one is set.
+fn download_client() -> Result<reqwest::Client, String> {
+    let mut client = reqwest::Client::builder().user_agent("zihuan-composer");
+    let proxy = crate::docker_config::load()?.download_proxy;
+    if !proxy.is_empty() {
+        client = client.proxy(reqwest::Proxy::all(&proxy).map_err(|error| error.to_string())?);
+    }
+    client.build().map_err(|error| error.to_string())
+}
+
 async fn prepare_release(
     source: &str,
     version: &str,
     destination: &Path,
-    metadata: &Value,
 ) -> Result<(), String> {
     if !source.is_empty() && Path::new(source).is_dir() {
         return copy_release(Path::new(source), destination);
     }
-    let mut client = reqwest::Client::builder()
-        .user_agent("zihuan-composer")
-        .timeout(std::time::Duration::from_secs(900));
-    if let Some(proxy) = metadata
-        .get("http_proxy")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-    {
-        client = client.proxy(reqwest::Proxy::all(proxy).map_err(|error| error.to_string())?);
-    }
-    let client = client.build().map_err(|error| error.to_string())?;
+    let client = download_client()?;
     let url = if source.is_empty() {
         let endpoint = if version == "latest" {
             "https://api.github.com/repos/FredYakumo/zihuan-next/releases/latest".to_string()
@@ -184,6 +235,7 @@ async fn prepare_release(
         };
         let release: Value = client
             .get(endpoint)
+            .timeout(std::time::Duration::from_secs(60))
             .send()
             .await
             .map_err(|error| error.to_string())?
@@ -218,6 +270,7 @@ async fn prepare_release(
     }
     let bytes = client
         .get(&url)
+        .timeout(std::time::Duration::from_secs(900))
         .send()
         .await
         .map_err(|error| error.to_string())?
