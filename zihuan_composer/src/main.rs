@@ -15,7 +15,6 @@ use zihuan_composer::{cli, tui, Session};
     after_help = "示例：zihuan_composer help install"
 )]
 struct Args {
-    /// 指定组件及连接配置的数据目录
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
@@ -28,6 +27,7 @@ async fn main() {
     let result = async {
         let session = Session::start(args.data_dir, None).await?;
         match args.command {
+            // zihuan_coimposer will enter tui if user don't specify a arg
             None | Some(cli::Command::Tui) => tui::run(&session.url, &session.token).await,
             command => cli::run(command, &session.url, &session.token).await,
         }

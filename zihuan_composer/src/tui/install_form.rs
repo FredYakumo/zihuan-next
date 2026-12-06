@@ -84,7 +84,6 @@ impl InstallForm {
                     Input::Text,
                     When::Native,
                 ),
-                ("http_proxy", "下载代理（可留空）", Input::Text, When::Native),
                 ("host", "监听地址", Input::Text, When::Always),
                 ("port", "端口", Input::Number(65535), When::Always),
             ] {

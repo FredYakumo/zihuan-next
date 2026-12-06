@@ -18,7 +18,7 @@
         <t-form label-align="top" class="component-install-form" @submit="submit">
           <div class="form-row">
             <t-form-item label="组件名称" required><t-input v-model="request.name" :disabled="busy" /></t-form-item>
-            <t-form-item label="版本"><t-input v-model="request.version" :disabled="busy" /></t-form-item>
+            <t-form-item label="版本"><t-select v-if="selected.value === 'zihuan' && releaseOptions" v-model="request.version" :options="releaseOptions" :disabled="busy" filterable creatable /><t-input v-else v-model="request.version" :disabled="busy" /></t-form-item>
           </div>
           <t-form-item label="安装方式" required><t-radio-group v-model="request.install_method" :disabled="busy" :options="methods" @change="syncMethod" /></t-form-item>
           <template v-if="config && selected.value !== 'sqlite'">
@@ -56,6 +56,7 @@ import qq from '../src/assets/icons/qq.svg';
 const props = defineProps({ api: { type: Function, required: true } });
 const emit = defineEmits(['close', 'installed']);
 const request = ref(null), selected = ref(null), loading = ref(false), busy = ref(false), error = ref('');
+const releaseOptions = ref(null);
 const options = [
   { value: 'zihuan', label: '紫幻本体', description: '紫幻服务', icon: logo },
   { value: 'mysql', label: 'MySQL', description: '关系数据库', icon: mysql },
@@ -82,7 +83,7 @@ const fields = computed(() => {
   if (kind === 'zihuan') {
     const metadata = request.value.extra_install_metadata;
     if (request.value.install_method === 'docker') add(metadata, 'image', 'Docker 镜像');
-    else { add(metadata, 'source', '发布目录或发布包 URL', 'text', '留空时下载官方发布包'); add(metadata, 'http_proxy', '下载代理', 'text', '例如 http://127.0.0.1:7897'); }
+    else { add(metadata, 'source', '发布目录或发布包 URL', 'text', '留空时下载官方发布包'); }
     add(metadata, 'host', '监听地址'); add(metadata, 'port', '端口', 'number');
     return result;
   }
@@ -108,12 +109,19 @@ const hint = computed(() => {
   if (request.value?.install_method.startsWith('command_')) return '生成安装命令后，请在目标机器上执行。';
   return { sqlite: '在 Composer 数据目录中创建并初始化独立的 SQLite 数据库。', wechat_pad: '安装 WeChatPadPro、配套 MySQL、Redis 和 WebHook Docker 容器。', napcat: '安装 NapCat QQ Bot adapter，完成后可在组件详情中查看连接信息。', zihuan: '每个紫幻实例使用独立的数据目录。' }[selected.value?.value] || '安装会在当前本机执行，连接配置将保存到 Composer。';
 });
+async function loadReleases() {
+  try {
+    const releases = await props.api('zihuan/releases');
+    releaseOptions.value = [{ value: 'latest', label: 'latest（最新发布）' }, ...releases.map(release => ({ value: release.tag_name, label: release.prerelease ? `${release.tag_name}（预发布）` : release.tag_name }))];
+  } catch { releaseOptions.value = null; }
+}
 async function select(item) {
   loading.value = true; error.value = '';
   try {
     const template = await props.api(`template/${item.value}`);
     const parsed = await props.api('parse-install', 'POST', { yaml: template.yaml });
     selected.value = item; request.value = parsed.request;
+    if (item.value === 'zihuan') await loadReleases(); else releaseOptions.value = null;
   } catch (failure) { error.value = failure.message || String(failure); }
   finally { loading.value = false; }
 }

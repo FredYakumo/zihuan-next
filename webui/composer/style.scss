@@ -20,6 +20,7 @@ h1 { font-size: 22px; line-height: 30px; margin: 0 0 6px; font-weight: 600; }
 .deployment-settings { margin-bottom: 24px; }
 .settings-fields { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 20px; }
 .settings-fields label { display: flex; flex: 1 1 240px; flex-direction: column; gap: 8px; font-size: 13px; }
+.proxy-fields { margin-top: 16px; }
 .deployment-settings p { margin: 12px 0 0; color: var(--td-text-color-secondary); font-size: 12px; line-height: 1.7; }
 .table-toolbar { display: flex; gap: 12px; margin-bottom: 22px; }
 .table-toolbar .t-input__wrap { max-width: 300px; }

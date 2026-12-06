@@ -1,4 +1,7 @@
+use std::time::Duration;
+
 use serde::Serialize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 
 use zihuan_core::storage::ConnectionConfig;
@@ -223,7 +226,8 @@ pub struct EnvironmentInfo {
     pub napcat_native_reason: Option<String>,
     pub cuda_version: Option<String>,
     pub compiler_version: Option<String>,
-    pub proxy: Option<String>,
+    pub http_proxy: Option<String>,
+    pub socks5_proxy: Option<String>,
     pub services: Vec<ServiceDetectionResult>,
 }
 
@@ -247,7 +251,7 @@ pub async fn detect_environment() -> EnvironmentInfo {
     let (wsl_available, wsl_docker_available) = detect_windows_wsl().await;
     let cuda_version = detect_cuda_version().await;
     let compiler_version = detect_compiler_version().await;
-    let proxy = detect_proxy().await;
+    let (http_proxy, socks5_proxy) = detect_proxies().await;
 
     let services = vec![
         check_service_port("redis", "127.0.0.1", 6379).await,
@@ -270,7 +274,8 @@ pub async fn detect_environment() -> EnvironmentInfo {
         napcat_native_reason,
         cuda_version,
         compiler_version,
-        proxy,
+        http_proxy,
+        socks5_proxy,
         services,
     }
 }
@@ -386,14 +391,67 @@ async fn command_output(program: &str, args: &[&str]) -> Option<String> {
     }
 }
 
-pub(crate) async fn detect_proxy() -> Option<String> {
-    let ports = [7890, 1080, 7897, 10808, 8080];
-    for port in &ports {
-        if tokio::net::TcpStream::connect(("127.0.0.1", *port)).await.is_ok() {
-            return Some(format!("http://127.0.0.1:{}", port));
+/// Common local proxy ports, probed in order.
+const PROXY_PORTS: [u16; 5] = [7890, 1080, 7897, 10808, 8080];
+
+/// Upper bound for one probe: a local proxy answers within milliseconds.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Probes the local proxy ports per protocol and returns the first working proxy of each
+/// kind as `(http, socks5)` URLs. Nothing leaves loopback, so a proxy that forwards
+/// loopback traffic to a remote node is only recognized by its SOCKS5 handshake.
+pub(crate) async fn detect_proxies() -> (Option<String>, Option<String>) {
+    let (mut http, mut socks5) = (None, None);
+    for port in PROXY_PORTS {
+        if tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+            continue;
+        }
+        if socks5.is_none() && speaks_socks5(port).await {
+            socks5 = Some(format!("socks5://127.0.0.1:{port}"));
+        }
+        if http.is_none() && relays_http(port).await {
+            http = Some(format!("http://127.0.0.1:{port}"));
+        }
+        if http.is_some() && socks5.is_some() {
+            break;
         }
     }
-    None
+    (http, socks5)
+}
+
+async fn speaks_socks5(port: u16) -> bool {
+    let Ok(mut stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+        return false;
+    };
+    let accepted = tokio::time::timeout(PROBE_TIMEOUT, async {
+        // magic code send to s5 proxies.
+        // these were tested in my Machine only, and may not working property
+        stream.write_all(&[0x05, 0x01, 0x00]).await.ok()?;
+        let mut reply = [0u8; 2];
+        stream.read_exact(&mut reply).await.ok()?;
+        Some(reply == [0x05, 0x00])
+    })
+    .await;
+    matches!(accepted, Ok(Some(true)))
+}
+
+async fn relays_http(port: u16) -> bool {
+    let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await else {
+        return false;
+    };
+    let Ok(target) = listener.local_addr() else {
+        return false;
+    };
+    let Ok(mut stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+        return false;
+    };
+    let request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+    if stream.write_all(request.as_bytes()).await.is_err() {
+        return false;
+    }
+    tokio::time::timeout(PROBE_TIMEOUT, listener.accept())
+        .await
+        .is_ok_and(|connection| connection.is_ok())
 }
 
 async fn detailed_os_name() -> String {

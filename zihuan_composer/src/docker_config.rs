@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 pub struct DockerSettings {
     pub stack_name: String,
     pub persistence_name: String,
+    pub download_proxy: String,
 }
 
 impl Default for DockerSettings {
@@ -14,12 +15,20 @@ impl Default for DockerSettings {
         Self {
             stack_name: "zihuan".into(),
             persistence_name: "zihuan-data".into(),
+            download_proxy: String::new(),
         }
     }
 }
 
 impl DockerSettings {
     pub fn validate(&self) -> Result<(), String> {
+        if !self.download_proxy.is_empty()
+            && !self.download_proxy.starts_with("http://")
+            && !self.download_proxy.starts_with("https://")
+            && !self.download_proxy.starts_with("socks5://")
+        {
+            return Err("下载代理需以 http://、https:// 或 socks5:// 开头，留空表示不使用代理".into());
+        }
         for (label, name) in [
             ("组件安装 stack 名称", &self.stack_name),
             ("组件数据持久化名称", &self.persistence_name),

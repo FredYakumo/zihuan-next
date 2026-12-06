@@ -37,10 +37,18 @@
             </t-table>
           </t-card>
         </template>
-        <t-loading v-else :loading="loading"><t-card title="系统环境" :bordered="false"><t-descriptions v-if="environment" bordered :column="2"><t-descriptions-item label="操作系统">{{ environment.os_detail || environment.os }}</t-descriptions-item><t-descriptions-item label="Docker"><t-tag :theme="environment.docker_available ? 'success' : 'default'" variant="light">{{ environment.docker_available ? '已安装' : '不可用' }}</t-tag></t-descriptions-item><t-descriptions-item label="Docker Compose">{{ environment.docker_compose_available ? '可用' : '不可用' }}</t-descriptions-item><t-descriptions-item label="native 安装">{{ environment.binary_install_available ? '可用' : '不可用' }}</t-descriptions-item><t-descriptions-item label="编译器">{{ environment.compiler_version || '未检测到' }}</t-descriptions-item><t-descriptions-item label="代理">{{ environment.proxy || '未检测到' }}</t-descriptions-item></t-descriptions><t-divider>本地服务检测</t-divider>
+        <t-loading v-else :loading="loading"><t-card title="系统环境" :bordered="false"><t-descriptions v-if="environment" bordered :column="2"><t-descriptions-item label="操作系统">{{ environment.os_detail || environment.os }}</t-descriptions-item><t-descriptions-item label="Docker"><t-tag :theme="environment.docker_available ? 'success' : 'default'" variant="light">{{ environment.docker_available ? '已安装' : '不可用' }}</t-tag></t-descriptions-item><t-descriptions-item label="Docker Compose">{{ environment.docker_compose_available ? '可用' : '不可用' }}</t-descriptions-item><t-descriptions-item label="native 安装">{{ environment.binary_install_available ? '可用' : '不可用' }}</t-descriptions-item><t-descriptions-item label="编译器">{{ environment.compiler_version || '未检测到' }}</t-descriptions-item><t-descriptions-item label="代理">{{ [environment.http_proxy, environment.socks5_proxy].filter(Boolean).join('、') || '未检测到' }}</t-descriptions-item></t-descriptions><t-divider>本地服务检测</t-divider>
           <t-table :data="environment?.services || []" :columns="serviceColumns" row-key="service">
             <template #address="{ row }"><button v-if="row.detected" type="button" class="service-endpoint" :title="`点击复制 ${row.address}`" :aria-label="`复制连接地址 ${row.address}`" @click="guard(() => copyText(row.address))"><span class="service-endpoint-icon" aria-hidden="true">⧉</span><span class="service-endpoint-address">{{ row.address }}</span></button><span v-else class="service-endpoint-missing">未检测到</span></template>
-          </t-table></t-card></t-loading>
+          </t-table></t-card>
+        <t-card title="下载代理" :bordered="false" class="deployment-settings">
+          <t-radio-group v-model="proxyMode" :options="proxyModes" :disabled="settingsLoading || settingsSaving" @change="guard(changeProxyMode)" />
+          <div v-if="proxyMode !== 'none'" class="settings-fields proxy-fields">
+            <label>代理地址<t-input v-model="proxyHost" :disabled="settingsLoading || settingsSaving" placeholder="" /></label>
+            <t-button theme="primary" :disabled="settingsLoading" :loading="settingsSaving" @click="guard(saveSettings)">保存配置</t-button>
+          </div>
+          <p v-if="detectedProxy">本机代理：<t-button theme="default" size="small" @click="proxyHost = stripScheme(detectedProxy)">{{ detectedProxy }}</t-button></p>
+        </t-card></t-loading>
         </template>
       </t-content>
     </t-layout>
@@ -72,14 +80,24 @@ const names = { zihuan: '紫幻本体', mysql: 'MySQL', sqlite: 'SQLite', redis:
 const statuses = { installed: '已启用', disabled: '已停止', failed: '失败', installing: '安装中', command_generated: '命令已生成' };
 const methodNames = { docker: 'Docker', native: 'native', binary: '本机包管理器', embedded: '内嵌数据库', command_docker: 'Docker 安装命令', command_native: 'native 安装命令', command_binary: '包管理器安装命令' };
 const titles = { components: '组件管理', environment: '运行环境' };
-const descriptions = { environment: '查看宿主机的 Docker、native 安装能力及本地服务。' };
+const descriptions = { environment: '查看宿主机的 Docker、native 安装能力及本地服务，配置安装下载代理。' };
 const page = ref('components'), components = ref([]), loading = ref(false), busy = ref(false), error = ref(''), dialogError = ref('');
 const keyword = ref(''), statusFilter = ref('all'), environment = ref(null);
 const exportVisible = ref(false), exportTitle = ref(''), exportJson = ref(''), exportEditing = ref(false), exportError = ref(''), exportFilename = ref('');
 const installVisible = ref(false);
 const settings = ref({ stack_name: 'zihuan', persistence_name: 'zihuan-data' }), settingsLoading = ref(true), settingsSaving = ref(false);
-async function loadSettings() { settingsLoading.value = true; try { settings.value = await api('settings'); } finally { settingsLoading.value = false; } }
-async function saveSettings() { settingsSaving.value = true; try { settings.value = await api('settings', 'PUT', settings.value); MessagePlugin.success('配置已保存，将用于后续安装'); } finally { settingsSaving.value = false; } }
+const proxyModes = [{ value: 'none', label: '不使用代理' }, { value: 'http', label: 'HTTP 代理' }, { value: 'socks5', label: 'SOCKS5 代理' }];
+const proxyMode = ref('none'), proxyHost = ref('');
+// The radio owns the proxy scheme; the input only holds the host.
+const stripScheme = value => value.replace(/^\w+:\/\//, '');
+function applyProxy(proxy) { const value = proxy || ''; proxyMode.value = !value ? 'none' : value.startsWith('socks5') ? 'socks5' : 'http'; proxyHost.value = stripScheme(value); }
+const downloadProxy = computed(() => { const host = stripScheme(proxyHost.value.trim()); return proxyMode.value === 'none' || !host ? '' : `${proxyMode.value === 'socks5' ? 'socks5' : 'http'}://${host}`; });
+// Only the detected proxy of the selected type is offered as a hint.
+const detectedProxy = computed(() => ({ http: environment.value?.http_proxy, socks5: environment.value?.socks5_proxy })[proxyMode.value]);
+async function loadSettings() { settingsLoading.value = true; try { settings.value = await api('settings'); applyProxy(settings.value.download_proxy); } finally { settingsLoading.value = false; } }
+async function saveSettings() { settingsSaving.value = true; try { settings.value = await api('settings', 'PUT', { ...settings.value, download_proxy: downloadProxy.value }); applyProxy(settings.value.download_proxy); MessagePlugin.success('配置已保存，将用于后续安装'); } finally { settingsSaving.value = false; } }
+// "No proxy" needs no address, so it takes effect as soon as it is selected.
+async function changeProxyMode() { if (proxyMode.value !== 'none' || !settings.value.download_proxy) return; try { await saveSettings(); } catch (failure) { applyProxy(settings.value.download_proxy); throw failure; } }
 const configVisible = ref(false), configYaml = ref(''), configPath = ref(''), selected = ref(null), detailsVisible = ref(false);
 const progressVisible = ref(false), events = ref([]), taskError = ref(''), qrImage = ref(''), qrLink = ref(''), loginStatus = ref('');
 let loginTimer, disposed = false;
