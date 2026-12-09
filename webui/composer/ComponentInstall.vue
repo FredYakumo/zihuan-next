@@ -1,6 +1,6 @@
 <template>
   <div class="component-install-page">
-    <div class="page-heading"><div><h1>添加组件</h1><p>选择组件类型，配置安装方式与连接参数。</p></div><t-button variant="outline" :disabled="busy" @click="$emit('close')">返回列表</t-button></div>
+    <div class="page-heading"><div><h1>添加组件</h1><p>选择组件类型，配置安装方式与连接参数。</p></div></div>
     <t-alert v-if="error" theme="error" :message="error" class="page-alert" />
     <t-card :bordered="false">
       <template v-if="!request">

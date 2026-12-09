@@ -12,7 +12,7 @@
       </div>
     </t-aside>
     <t-layout>
-      <t-header class="composer-header"><t-breadcrumb><t-breadcrumb-item>Composer</t-breadcrumb-item><t-breadcrumb-item>{{ titles[page] }}</t-breadcrumb-item><t-breadcrumb-item v-if="installVisible">添加组件</t-breadcrumb-item></t-breadcrumb></t-header>
+      <t-header class="composer-header"><t-breadcrumb><t-breadcrumb-item>Composer</t-breadcrumb-item><t-breadcrumb-item :class="{ 'breadcrumb-link': installVisible }" @click="closeInstall">{{ titles[page] }}</t-breadcrumb-item><t-breadcrumb-item v-if="installVisible">添加组件</t-breadcrumb-item></t-breadcrumb></t-header>
       <t-content class="composer-content">
         <ComponentInstall v-if="installVisible" :api="api" @close="installVisible = false" @installed="result => guard(() => installed(result))" />
         <template v-else>
@@ -119,6 +119,7 @@ async function refresh() { components.value = await api('components'); }
 async function refreshPage() { loading.value = true; error.value = ''; try { if (page.value === 'components') await refresh(); else environment.value = await api('environment'); } finally { loading.value = false; } }
 function changePage(value) { installVisible.value = false; page.value = value; guard(refreshPage); }
 function openInstall() { error.value = ''; installVisible.value = true; }
+function closeInstall() { installVisible.value = false; }
 async function installed(result) { installVisible.value = false; await refresh(); if (result.task_id) await watchTask(result.task_id); else if (result.component) openDetails(result.component); }
 async function toggle(item) { const result = await api(`components/${item.id}/${item.status === 'installed' ? 'disable' : 'enable'}`, 'POST'); if (result.command) openDetails({ ...item, extra_install_metadata: { ...item.extra_install_metadata, install_command: result.command } }); await refresh(); }
 async function remove(item) { const result = await api(`components/${item.id}`, 'DELETE'); if (result.task_id) await watchTask(result.task_id); await refresh(); }
