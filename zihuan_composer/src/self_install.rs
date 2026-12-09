@@ -218,11 +218,7 @@ fn download_client() -> Result<reqwest::Client, String> {
     client.build().map_err(|error| error.to_string())
 }
 
-async fn prepare_release(
-    source: &str,
-    version: &str,
-    destination: &Path,
-) -> Result<(), String> {
+async fn prepare_release(source: &str, version: &str, destination: &Path) -> Result<(), String> {
     if !source.is_empty() && Path::new(source).is_dir() {
         return copy_release(Path::new(source), destination);
     }

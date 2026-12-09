@@ -7,10 +7,16 @@ use serde_json::{json, Value};
 pub enum Command {
     Tui,
     BuildInfo,
-    InstallCommand { id: String },
+    InstallCommand {
+        id: String,
+    },
     List,
-    Show { id: String },
-    LoginQr { id: String },
+    Show {
+        id: String,
+    },
+    LoginQr {
+        id: String,
+    },
     LoginStatus {
         id: String,
         #[arg(long, default_value = "")]
@@ -21,10 +27,18 @@ pub enum Command {
         #[arg(value_parser = ["zihuan", "mysql", "sqlite", "redis", "weaviate", "elasticsearch", "rustfs", "napcat", "wechat_pad"])]
         kind: String,
     },
-    Install { file: PathBuf },
-    Start { id: String },
-    Stop { id: String },
-    Uninstall { id: String },
+    Install {
+        file: PathBuf,
+    },
+    Start {
+        id: String,
+    },
+    Stop {
+        id: String,
+    },
+    Uninstall {
+        id: String,
+    },
     Config {
         id: String,
         #[arg(long)]

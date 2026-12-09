@@ -55,7 +55,8 @@ pub async fn template(req: &mut Request, res: &mut Response) {
     });
     if kind == "zihuan" {
         request["detailed_config"] = serde_json::Value::Null;
-        request["extra_install_metadata"] = json!({"image": "zihuan-next:latest", "host": "127.0.0.1", "port": 9951, "source": ""});
+        request["extra_install_metadata"] =
+            json!({"image": "zihuan-next:latest", "host": "127.0.0.1", "port": 9951, "source": ""});
     }
     match serde_yaml::to_string(&request) {
         Ok(yaml) => res.render(Json(json!({"yaml": yaml}))),

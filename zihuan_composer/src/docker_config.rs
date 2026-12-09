@@ -27,7 +27,9 @@ impl DockerSettings {
             && !self.download_proxy.starts_with("https://")
             && !self.download_proxy.starts_with("socks5://")
         {
-            return Err("下载代理需以 http://、https:// 或 socks5:// 开头，留空表示不使用代理".into());
+            return Err(
+                "下载代理需以 http://、https:// 或 socks5:// 开头，留空表示不使用代理".into()
+            );
         }
         for (label, name) in [
             ("组件安装 stack 名称", &self.stack_name),
