@@ -5,54 +5,51 @@ use serde_json::{json, Value};
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// 启动交互式终端界面（默认）
     Tui,
-    /// 显示 Composer 和本体仓库版本及构建模式
     BuildInfo,
-    /// 输出组件生成的安装命令
-    InstallCommand { id: String },
-    /// 列出已管理的组件
+    InstallCommand {
+        id: String,
+    },
     List,
-    /// 查看组件详情（含部署元数据）
-    Show { id: String },
-    /// 获取 WeChatPadPro 登录二维码及链接
-    LoginQr { id: String },
-    /// 查询 WeChatPadPro 登录状态
+    Show {
+        id: String,
+    },
+    LoginQr {
+        id: String,
+    },
     LoginStatus {
         id: String,
         #[arg(long, default_value = "")]
         auth_key: String,
     },
-    /// 检测本机运行环境
     Environment,
-    /// 生成安装请求 YAML 模板（含随机凭证）
     Template {
         #[arg(value_parser = ["zihuan", "mysql", "sqlite", "redis", "weaviate", "elasticsearch", "rustfs", "napcat", "wechat_pad"])]
         kind: String,
     },
-    /// 从 YAML 安装组件，并等待任务完成
-    Install { file: PathBuf },
-    /// 启动组件
-    Start { id: String },
-    /// 停止组件
-    Stop { id: String },
-    /// 卸载组件（可能删除安装器管理的数据）
-    Uninstall { id: String },
-    /// 查看部署 YAML；--file 保存新的配置
+    Install {
+        file: PathBuf,
+    },
+    Start {
+        id: String,
+    },
+    Stop {
+        id: String,
+    },
+    Uninstall {
+        id: String,
+    },
     Config {
         id: String,
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// 查看连接 YAML；--file 导入连接配置
     Connections {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// 导出全部或指定组件的连接 JSON
     Export {
         file: PathBuf,
-        /// 仅导出指定组件的连接
         #[arg(long)]
         id: Option<String>,
     },
@@ -223,7 +220,6 @@ async fn execute(
     Ok(())
 }
 
-/// GUI、CLI、TUI 使用同一组件记录中的连接 ID 选择导出内容。
 pub(crate) fn filter_connections(value: &mut Value, ids: &[String]) {
     if let Some(connections) = value.as_array_mut() {
         connections.retain(|connection| {

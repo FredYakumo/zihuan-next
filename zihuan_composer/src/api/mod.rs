@@ -196,6 +196,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             .push(Router::with_path("environment").get(environment))
             .push(Router::with_path("settings").get(settings).put(save_settings))
             .push(Router::with_path("template/<kind>").get(templates::template))
+            .push(Router::with_path("zihuan/releases").get(crate::self_install::list_releases))
             .push(Router::with_path("parse-install").post(parse_install))
             .push(Router::with_path("tasks/<id>").get(progress))
             .push(Router::with_path("connections").get(connections))

@@ -59,6 +59,8 @@ jobs:
   test:
     name: Composer CLI tests
     runs-on: ubuntu-22.04
+    env:
+      ZIHUAN_ALLOW_MISSING_NEXT: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,12 +112,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build zihuan_next for Native embedding
+        run: cargo build --release -p zihuan_service --bin zihuan_next
       - name: Build desktop installers
         uses: tauri-apps/tauri-action@v0
         with:
           projectPath: zihuan_composer_gui
           args: --bundles ${{ matrix.bundles }}
       - name: Verify embedded desktop assets
+        env:
+          ZIHUAN_ALLOW_MISSING_NEXT: "1"
         run: cargo test -p zihuan_composer_gui desktop_assets_preserve_css_and_javascript_content_types
       - name: Build CLI and TUI executable
         run: cargo build --release -p zihuan_composer

@@ -32,7 +32,7 @@ use super::{
     SpecialComponentInstaller,
 };
 use crate::installation::{base64_encode, napcat::install_napcat_native};
-use crate::orchestrator::{detect_proxy, emit_progress, SetupProgressTx};
+use crate::orchestrator::{detect_proxies, emit_progress, SetupProgressTx};
 use crate::storage;
 use zihuan_core::ims_bot_adapter::BotAdapterConnection;
 use zihuan_core::storage::{ConnectionConfig, ConnectionKind};
@@ -425,8 +425,9 @@ async fn install_native_mode(
     component.installation_method = "native".to_string();
     strip_unrelated_metadata(&mut component);
 
-    let proxy = detect_proxy().await;
-    let install_path = install_napcat_native(proxy.as_deref(), None, progress).await?;
+    let (http_proxy, socks5_proxy) = detect_proxies().await;
+    let install_path =
+        install_napcat_native(http_proxy.or(socks5_proxy).as_deref(), None, progress).await?;
 
     let connection = bot_adapter_connection(
         &component,

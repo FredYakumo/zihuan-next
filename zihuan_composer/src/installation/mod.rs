@@ -4,6 +4,7 @@
 //! [`mysql`], [`rustfs`], [`redis`], [`weaviate`], [`elasticsearch`], and
 //! [`napcat`].
 
+pub mod capability;
 pub mod elasticsearch;
 pub mod mysql;
 pub mod napcat;
@@ -591,7 +592,7 @@ fn docker_data_directory_command(config: &DetailedSetupConfig) -> String {
     format!("mkdir -p -- {data_dirs}")
 }
 
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\\"'\\\"'"))
 }
 

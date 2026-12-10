@@ -22,13 +22,33 @@ pub struct NativeRuntime {
     pub environment: BTreeMap<String, String>,
 }
 
-pub async fn install(request: InstallComponentRequest, depot: &mut Depot, res: &mut Response) {
+pub async fn install(mut request: InstallComponentRequest, depot: &mut Depot, res: &mut Response) {
     if !matches!(request.install_method.as_str(), "docker" | "native") {
         return render_error(
             res,
             StatusCode::BAD_REQUEST,
-            "紫幻本体支持 docker 或 native 安装".into(),
+            "紫幻本体支持 Docker 或 Native 安装".into(),
         );
+    }
+    if request.install_method == "native" {
+        let source = request
+            .extra_install_metadata
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if source.is_empty() {
+            match crate::embedded_next_version() {
+                Some(version) => request.version = version.to_string(),
+                None => {
+                    return render_error(
+                        res,
+                        StatusCode::BAD_REQUEST,
+                        "此 Composer 构建未包含紫幻本体运行时；请填写发布目录或发布包 URL".into(),
+                    )
+                }
+            }
+        }
     }
     let state = depot.obtain::<Arc<AppState>>().unwrap().clone();
     let mut component = component_from_request(&request, "installing");
@@ -71,6 +91,57 @@ pub async fn install(request: InstallComponentRequest, depot: &mut Depot, res: &
     res.render(Json(json!({"accepted": true, "task_id": task_id, "component": accepted})));
 }
 
+#[derive(Serialize)]
+pub struct ReleaseInfo {
+    pub tag_name: String,
+    pub name: Option<String>,
+    pub prerelease: bool,
+    pub published_at: Option<String>,
+}
+
+/// Lists the GitHub releases of zihuan-next so the install form can offer the
+/// published versions instead of a free-text version field.
+#[handler]
+pub async fn list_releases(res: &mut Response) {
+    let result = async {
+        let client = download_client()?;
+        let releases: Value = client
+            .get("https://api.github.com/repos/FredYakumo/zihuan-next/releases?per_page=100")
+            .timeout(std::time::Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .error_for_status()
+            .map_err(|error| error.to_string())?
+            .json()
+            .await
+            .map_err(|error| error.to_string())?;
+        let releases = releases
+            .as_array()
+            .ok_or("GitHub 发布列表格式不正确")?
+            .iter()
+            .filter_map(|release| {
+                let tag = release["tag_name"].as_str()?.to_string();
+                Some(ReleaseInfo {
+                    tag_name: tag,
+                    name: release["name"].as_str().map(ToOwned::to_owned),
+                    prerelease: release["prerelease"].as_bool().unwrap_or(false),
+                    published_at: release["published_at"].as_str().map(ToOwned::to_owned),
+                })
+            })
+            .collect::<Vec<_>>();
+        if releases.is_empty() {
+            return Err("仓库还没有已发布的版本".into());
+        }
+        Ok::<_, String>(releases)
+    }
+    .await;
+    match result {
+        Ok(releases) => res.render(Json(releases)),
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+
 async fn install_impl(
     component: &mut ComponentRecord,
     request: &InstallComponentRequest,
@@ -85,22 +156,16 @@ async fn install_impl(
     }
     component.extra_install_metadata["webui_url"] = json!(format!("http://127.0.0.1:{port}"));
     if request.install_method == "docker" {
-        let image = metadata.get("image").and_then(Value::as_str).filter(|value| !value.trim().is_empty())
-            .ok_or("请填写紫幻 Docker 镜像名称（也可先在仓库执行 docker build -f docker/Dockerfile -t zihuan-next .）")?;
-        let compose = json!({"services": {"zihuan": {
-            "image": image,
-            "restart": "unless-stopped",
-            "ports": [format!("{host}:{port}:9951")],
-            "environment": {"ZIHUAN_HOST": "0.0.0.0", "ZIHUAN_PORT": "9951", "XDG_CONFIG_HOME": "/data/config"},
-            "volumes": ["./data:/data", "./plugins:/app/plugins", "./sub_agents:/app/sub_agents", "./scheduled_jobs:/app/scheduled_jobs"]
-        }}});
+        if !crate::installation::capability::docker_ready().await {
+            return Err("Docker 服务不可用：请先启动 Docker，并确认 docker compose 可用".into());
+        }
+        let source = zihuan_compose(metadata, host, port)?;
         let path = directory.join("compose.yaml");
         for relative in ["data", "plugins", "sub_agents", "scheduled_jobs"] {
             tokio::fs::create_dir_all(directory.join(relative))
                 .await
                 .map_err(|error| error.to_string())?;
         }
-        let source = serde_yaml::to_string(&compose).map_err(|error| error.to_string())?;
         let compose = crate::docker_config::compose(&source, &component.id)?;
         tokio::fs::write(&path, compose).await.map_err(|error| error.to_string())?;
         component.extra_install_metadata["compose_path"] = json!(path);
@@ -113,23 +178,37 @@ async fn install_impl(
         )
         .await;
     }
-    let release_dir = directory.join("release");
-    if release_dir.exists() {
-        return Err(format!(
-            "安装目录已存在：{}；请先卸载该组件，数据会保留",
-            release_dir.display()
-        ));
-    }
-    tokio::fs::create_dir_all(&release_dir)
+    let install_dir = resolve_install_dir(metadata, &directory)?;
+    tokio::fs::create_dir_all(&install_dir)
         .await
         .map_err(|error| error.to_string())?;
-    let source = metadata.get("source").and_then(Value::as_str).unwrap_or("");
-    let result = prepare_release(source, &request.version, &release_dir, metadata).await;
+    component.extra_install_metadata["install_dir"] = json!(install_dir.clone());
+    component.extra_install_metadata["install_dir_created"] = json!(true);
+    let source = metadata.get("source").and_then(Value::as_str).unwrap_or("").trim();
+    let result = if source.is_empty() {
+        extract_embedded(&install_dir).await
+    } else {
+        prepare_release(source, &install_dir).await
+    };
     if let Err(error) = result {
-        let _ = tokio::fs::remove_dir_all(&release_dir).await;
+        let _ = tokio::fs::remove_dir_all(&install_dir).await;
         return Err(error);
     }
-    let executable = find_executable(&release_dir).ok_or("安装包中没有 zihuan_next 可执行文件")?;
+    let installed_files = match collect_files(&install_dir) {
+        Ok(files) => files,
+        Err(error) => {
+            let _ = tokio::fs::remove_dir_all(&install_dir).await;
+            return Err(error);
+        }
+    };
+    component.extra_install_metadata["installed_files"] = json!(installed_files);
+    let executable = match find_executable(&install_dir) {
+        Some(executable) => executable,
+        None => {
+            let _ = tokio::fs::remove_dir_all(&install_dir).await;
+            return Err("安装包中没有 zihuan_next 可执行文件".into());
+        }
+    };
     let config_dir = directory.join("data").join("config");
     tokio::fs::create_dir_all(&config_dir)
         .await
@@ -151,73 +230,250 @@ async fn install_impl(
             environment,
         },
     )?;
-    component.extra_install_metadata["install_path"] = json!(release_dir);
+    component.extra_install_metadata["install_path"] = json!(install_dir);
     save_component_record(component)?;
     set_running(component, true).await
 }
 
-async fn prepare_release(
-    source: &str,
-    version: &str,
-    destination: &Path,
-    metadata: &Value,
-) -> Result<(), String> {
-    if !source.is_empty() && Path::new(source).is_dir() {
+fn zihuan_compose(metadata: &Value, host: &str, port: u64) -> Result<String, String> {
+    let image = metadata
+        .get("image")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("请填写紫幻 Docker 镜像名称（也可先在仓库执行 docker build -f docker/Dockerfile -t zihuan-next .）")?;
+    let compose = json!({"services": {"zihuan": {
+        "image": image,
+        "restart": "unless-stopped",
+        "ports": [format!("{host}:{port}:9951")],
+        "environment": {"ZIHUAN_HOST": "0.0.0.0", "ZIHUAN_PORT": "9951", "XDG_CONFIG_HOME": "/data/config"},
+        "volumes": ["./data:/data", "./plugins:/app/plugins", "./sub_agents:/app/sub_agents", "./scheduled_jobs:/app/scheduled_jobs"]
+    }}});
+    serde_yaml::to_string(&compose).map_err(|error| error.to_string())
+}
+
+pub(crate) fn generate_install_command(
+    request: &InstallComponentRequest,
+) -> Result<String, String> {
+    let metadata = &request.extra_install_metadata;
+    let host = metadata.get("host").and_then(Value::as_str).unwrap_or("127.0.0.1");
+    let port = metadata.get("port").and_then(Value::as_u64).unwrap_or(9951);
+    if port == 0 || port > u16::MAX as u64 {
+        return Err("端口必须在 1–65535 之间".into());
+    }
+    match request.install_method.as_str() {
+        "command_docker" => {
+            let compose = zihuan_compose(metadata, host, port)?;
+            let compose =
+                crate::docker_config::compose(&compose, &command_identity(&request.name))?;
+            let encoded = crate::installation::base64_encode(compose.as_bytes());
+            Ok(format!(
+                "# Run on the target Linux machine\nmkdir -p ~/zihuan-next-install && cd ~/zihuan-next-install\nprintf '%s' '{encoded}' | base64 -d > docker-compose.yaml\ndocker compose -f docker-compose.yaml up -d"
+            ))
+        }
+        "command_native" => native_install_command(request, host, port),
+        _ => Err(format!("紫幻本体不支持安装方式 {}", request.install_method)),
+    }
+}
+
+fn native_install_command(
+    request: &InstallComponentRequest,
+    host: &str,
+    port: u64,
+) -> Result<String, String> {
+    let source = request
+        .extra_install_metadata
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if !source.is_empty() && !(source.starts_with("https://") || source.starts_with("http://")) {
+        return Err("安装命令的 source 需为发布包 URL".into());
+    }
+    let version = request.version.trim();
+    let version = if version.is_empty() {
+        "latest"
+    } else {
+        version
+    };
+    let source_quoted = crate::installation::shell_quote(source);
+    let version_quoted = crate::installation::shell_quote(version);
+    let host_quoted = crate::installation::shell_quote(host);
+    let (archive, extract) = if source.ends_with(".zip") {
+        ("release.zip", "unzip -o release.zip")
+    } else if source.ends_with(".tar.gz") {
+        ("release.tar.gz", "tar -xf release.tar.gz")
+    } else if source.ends_with(".tar.xz") || source.is_empty() {
+        ("release.tar.xz", "tar -xf release.tar.xz")
+    } else {
+        return Err("发布包格式需要为 zip、tar.gz 或 tar.xz".into());
+    };
+    let resolve_url = if source.is_empty() {
+        format!(
+            "if [ \"$VERSION\" = \"latest\" ]; then URL=$(curl -fsSL https://api.github.com/repos/FredYakumo/zihuan-next/releases/latest | grep -o 'https://[^\"]*Linux-x86_64-cpu\\.tar\\.xz' | head -n 1); else URL=\"https://github.com/FredYakumo/zihuan-next/releases/download/$VERSION/zihuan_next-$VERSION-Linux-x86_64-cpu.tar.xz\"; fi"
+        )
+    } else {
+        "URL=\"$SOURCE\"".to_string()
+    };
+    Ok(format!(
+        "# Run on the target Linux x86_64 machine\nset -e\nmkdir -p ~/zihuan-next-native\ncd ~/zihuan-next-native\nSOURCE={source_quoted}\nVERSION={version_quoted}\n{resolve_url}\nif [ -z \"$URL\" ]; then echo \"未找到可下载的 zihuan_next 发布包\"; exit 1; fi\ncurl -fL \"$URL\" -o {archive}\n{extract}\nBIN=$(find . -maxdepth 3 -type f -name zihuan_next | head -n 1)\nif [ -z \"$BIN\" ]; then echo \"发布包中没有 zihuan_next 可执行文件\"; exit 1; fi\nmkdir -p config\nchmod +x \"$BIN\"\nZIHUAN_HOST={host_quoted} ZIHUAN_PORT={port} XDG_CONFIG_HOME=\"$PWD/config\" nohup \"$BIN\" > runtime.log 2>&1 &\necho $! > runtime.pid"
+    ))
+}
+
+fn command_identity(name: &str) -> String {
+    let identity = name
+        .chars()
+        .filter_map(|character| {
+            let character = character.to_ascii_lowercase();
+            (character.is_ascii_alphanumeric() || character == '-' || character == '_')
+                .then_some(character)
+        })
+        .collect::<String>();
+    if identity.is_empty() {
+        "zihuan".to_string()
+    } else {
+        identity
+    }
+}
+
+fn resolve_install_dir(metadata: &Value, component_dir: &Path) -> Result<PathBuf, String> {
+    let value = metadata.get("install_dir").and_then(Value::as_str).unwrap_or_default().trim();
+    let path = if value.is_empty() {
+        component_dir.join("release")
+    } else {
+        let path = PathBuf::from(value);
+        if !path.is_absolute() {
+            return Err("安装目录必须是绝对路径".into());
+        }
+        if path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            return Err("安装目录不能包含 .. 路径段".into());
+        }
+        path
+    };
+    let root = crate::config::root();
+    if is_same_or_ancestor(&path, &root) {
+        return Err("安装目录不能是 Composer 数据目录或其上级目录".into());
+    }
+    if path == component_dir || path == root.join("components") {
+        return Err("安装目录不能是组件管理目录".into());
+    }
+    if path.exists() {
+        return Err(format!(
+            "安装目录已存在：{}；请选择一个不存在的目录，以免覆盖现有文件",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+fn is_same_or_ancestor(ancestor: &Path, path: &Path) -> bool {
+    let ancestor = ancestor.to_string_lossy().to_lowercase();
+    let path = path.to_string_lossy().to_lowercase();
+    path == ancestor || path.starts_with(&format!("{ancestor}{}", std::path::MAIN_SEPARATOR))
+}
+
+fn collect_files(root: &Path) -> Result<Vec<String>, String> {
+    fn walk(root: &Path, directory: &Path, files: &mut Vec<String>) -> Result<(), String> {
+        for entry in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|error| error.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if metadata.is_dir() {
+                walk(root, &path, files)?;
+            } else {
+                files.push(relative);
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(root, root, &mut files)?;
+    Ok(files)
+}
+
+fn remove_recorded_files(install_dir: &Path, files: &[String]) {
+    for relative in files {
+        let relative = Path::new(relative);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            continue;
+        }
+        let _ = std::fs::remove_file(install_dir.join(relative));
+    }
+    let mut directories = Vec::new();
+    collect_directories(install_dir, &mut directories);
+    directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    for directory in directories {
+        let _ = std::fs::remove_dir(directory);
+    }
+    let _ = std::fs::remove_dir(install_dir);
+}
+
+fn collect_directories(directory: &Path, directories: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            collect_directories(&path, directories);
+            directories.push(path);
+        }
+    }
+}
+
+fn download_client() -> Result<reqwest::Client, String> {
+    let mut client = reqwest::Client::builder().user_agent("zihuan-composer");
+    let proxy = crate::docker_config::load()?.download_proxy;
+    if !proxy.is_empty() {
+        client = client.proxy(reqwest::Proxy::all(&proxy).map_err(|error| error.to_string())?);
+    }
+    client.build().map_err(|error| error.to_string())
+}
+
+async fn extract_embedded(destination: &Path) -> Result<(), String> {
+    let bytes = crate::embedded_next_binary()
+        .ok_or("此 Composer 构建未包含紫幻本体运行时；请填写发布目录或发布包 URL")?;
+    let filename = if cfg!(target_os = "windows") {
+        "zihuan_next.exe"
+    } else {
+        "zihuan_next"
+    };
+    let path = destination.join(filename);
+    tokio::fs::write(&path, bytes).await.map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+async fn prepare_release(source: &str, destination: &Path) -> Result<(), String> {
+    if Path::new(source).is_dir() {
         return copy_release(Path::new(source), destination);
     }
-    let mut client = reqwest::Client::builder()
-        .user_agent("zihuan-composer")
-        .timeout(std::time::Duration::from_secs(900));
-    if let Some(proxy) = metadata
-        .get("http_proxy")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-    {
-        client = client.proxy(reqwest::Proxy::all(proxy).map_err(|error| error.to_string())?);
-    }
-    let client = client.build().map_err(|error| error.to_string())?;
-    let url = if source.is_empty() {
-        let endpoint = if version == "latest" {
-            "https://api.github.com/repos/FredYakumo/zihuan-next/releases/latest".to_string()
-        } else {
-            format!("https://api.github.com/repos/FredYakumo/zihuan-next/releases/tags/{version}")
-        };
-        let release: Value = client
-            .get(endpoint)
-            .send()
-            .await
-            .map_err(|error| error.to_string())?
-            .error_for_status()
-            .map_err(|error| error.to_string())?
-            .json()
-            .await
-            .map_err(|error| error.to_string())?;
-        let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("windows", "x86_64") => "Windows-x86_64-cpu.zip",
-            ("linux", "x86_64") => "Linux-x86_64-cpu.tar.xz",
-            ("macos", "aarch64") => "macOS-Apple-cpu.zip",
-            _ => {
-                return Err(
-                    "此平台没有默认发布包，请在 source 中指定发布包 URL 或解压后的目录".into()
-                )
-            }
-        };
-        release["assets"]
-            .as_array()
-            .ok_or("GitHub 发布包列表为空")?
-            .iter()
-            .find(|asset| asset["name"].as_str().is_some_and(|name| name.ends_with(platform)))
-            .and_then(|asset| asset["browser_download_url"].as_str())
-            .ok_or("未找到此平台的 CPU 发布包")?
-            .to_string()
-    } else {
-        source.to_string()
-    };
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !(source.starts_with("https://") || source.starts_with("http://")) {
         return Err("source 需要是发布包 URL 或解压后的目录".into());
     }
+    let client = download_client()?;
     let bytes = client
-        .get(&url)
+        .get(source)
+        .timeout(std::time::Duration::from_secs(900))
         .send()
         .await
         .map_err(|error| error.to_string())?
@@ -226,7 +482,7 @@ async fn prepare_release(
         .bytes()
         .await
         .map_err(|error| error.to_string())?;
-    if url.ends_with(".zip") {
+    if source.ends_with(".zip") {
         let mut archive =
             zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|error| error.to_string())?;
         for index in 0..archive.len() {
@@ -252,7 +508,7 @@ async fn prepare_release(
                 }
             }
         }
-    } else if url.ends_with(".tar.xz") || url.ends_with(".tar.gz") {
+    } else if source.ends_with(".tar.xz") || source.ends_with(".tar.gz") {
         let archive = destination.with_extension("archive");
         tokio::fs::write(&archive, bytes).await.map_err(|error| error.to_string())?;
         let result = crate::native::run(
@@ -364,9 +620,30 @@ pub async fn uninstall(component: &ComponentRecord) -> Result<(), String> {
     {
         set_running(component, false).await?;
     }
-    let release = crate::config::root().join("components").join(&component.id).join("release");
-    if release.exists() {
-        tokio::fs::remove_dir_all(release).await.map_err(|error| error.to_string())?;
+    let root = crate::config::root();
+    let component_dir = root.join("components").join(&component.id);
+    let metadata = &component.extra_install_metadata;
+    let install_dir = metadata
+        .get("install_dir")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|path| !is_same_or_ancestor(path, &root))
+        .unwrap_or_else(|| component_dir.join("release"));
+    let files = metadata.get("installed_files").and_then(Value::as_array).map(|values| {
+        values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect::<Vec<_>>()
+    });
+    match files {
+        Some(files) => remove_recorded_files(&install_dir, &files),
+        None if install_dir == component_dir.join("release") && install_dir.exists() => {
+            tokio::fs::remove_dir_all(&install_dir)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        None => {}
     }
     Ok(())
 }

@@ -2,6 +2,9 @@ pub mod api;
 pub mod cli;
 pub mod config;
 mod docker_config;
+mod embedded_next {
+    include!(concat!(env!("OUT_DIR"), "/embedded_next.rs"));
+}
 mod installation;
 mod native;
 mod orchestrator;
@@ -11,6 +14,14 @@ pub mod tui;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn embedded_next_binary() -> Option<&'static [u8]> {
+    embedded_next::EMBEDDED_NEXT
+}
+
+pub(crate) fn embedded_next_version() -> Option<&'static str> {
+    embedded_next::EMBEDDED_NEXT_VERSION
+}
 
 use salvo::{conn::Acceptor, Listener, Router};
 use std::{path::PathBuf, sync::Arc};

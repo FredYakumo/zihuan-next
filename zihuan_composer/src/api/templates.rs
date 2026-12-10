@@ -1,6 +1,9 @@
 use salvo::prelude::*;
 use serde_json::json;
 
+use crate::installation::capability;
+use crate::orchestrator::detect_environment;
+
 #[handler]
 pub async fn template(req: &mut Request, res: &mut Response) {
     let kind = req.param::<String>("kind").unwrap_or_default();
@@ -23,6 +26,9 @@ pub async fn template(req: &mut Request, res: &mut Response) {
             "未知组件类型".into(),
         );
     }
+    let environment = detect_environment().await;
+    let methods = capability::methods_for(&kind, &environment);
+    let install_method = capability::default_method(&methods);
     let secret = uuid::Uuid::new_v4().simple().to_string();
     let deployment = |image: &str, port: u16, name: &str| {
         json!({
@@ -51,14 +57,19 @@ pub async fn template(req: &mut Request, res: &mut Response) {
     }
     let mut request = json!({
         "name": format!("{kind}-{}", &secret[..8]), "version": "latest", "component_type": kind,
-        "install_method": if kind == "sqlite" {"embedded"} else {"docker"}, "detailed_config": config, "extra_install_metadata": {}
+        "install_method": install_method.clone(), "detailed_config": config, "extra_install_metadata": {}
     });
     if kind == "zihuan" {
         request["detailed_config"] = serde_json::Value::Null;
-        request["extra_install_metadata"] = json!({"image": "zihuan-next:latest", "host": "127.0.0.1", "port": 9951, "source": "", "http_proxy": ""});
+        request["extra_install_metadata"] = json!({"image": "zihuan-next:latest", "host": "127.0.0.1", "port": 9951, "source": "", "install_dir": ""});
     }
     match serde_yaml::to_string(&request) {
-        Ok(yaml) => res.render(Json(json!({"yaml": yaml}))),
+        Ok(yaml) => res.render(Json(json!({
+            "yaml": yaml,
+            "methods": methods,
+            "install_method": install_method,
+            "embedded_version": crate::embedded_next_version()
+        }))),
         Err(error) => super::components::render_error(
             res,
             StatusCode::INTERNAL_SERVER_ERROR,
