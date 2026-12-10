@@ -591,22 +591,6 @@ pub(crate) fn session_backfill_sql(mysql: bool, one_agent: bool) -> String {
     format!("{} INTO qq_chat_context_session (agent_id, sender_id, latest_turn_id, last_interaction_at, sender_name, group_id, group_name, is_group) SELECT t.agent_id, t.sender_id, t.turn_id, {timestamp}, t.sender_name, t.group_id, CASE WHEN t.is_group = 1 THEN t.group_name ELSE NULL END, t.is_group FROM qq_chat_context_turn t WHERE {filter}NOT EXISTS (SELECT 1 FROM qq_chat_context_turn newer WHERE newer.agent_id = t.agent_id AND newer.sender_id = t.sender_id AND (newer.created_at > t.created_at OR (newer.created_at = t.created_at AND newer.turn_id > t.turn_id)))", insert(mysql))
 }
 
-pub async fn migrate_legacy(connection: &RelationalDbConnection, agent: &str) -> Result<()> {
-    deadline_after("migrate_legacy", MIGRATION_TIMEOUT, migrate_legacy_inner(connection, agent))
-        .await
-}
-
-async fn migrate_legacy_inner(connection: &RelationalDbConnection, agent: &str) -> Result<()> {
-    crate::database::migration_task::progress(format!("角色 {agent}：回填会话摘要"));
-    database!(connection, |pool, mysql| {
-        sqlx::query(&session_backfill_sql(mysql, true))
-            .bind(agent)
-            .execute(pool)
-            .await?;
-    });
-    migrate_legacy_steps(connection, agent, None).await
-}
-
 /// Allows archived turns to be viewed before their role has been restarted after an upgrade.
 pub async fn has_legacy_steps(
     connection: &RelationalDbConnection,

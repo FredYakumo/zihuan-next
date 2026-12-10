@@ -4,19 +4,12 @@
 //! run the schema-ensure-time pipeline after the base DDL in [`super::ddl`] created
 //! missing tables. Every step checks what already exists, so fresh databases skip
 //! through cheaply and partially-migrated ones converge.
-//!
-//! [`dream_memory`] is a runtime migration instead: it needs the caller's memory store
-//! to receive each row, so the role service drives it on start rather than the
-//! schema-ensure path.
 
 mod context_turn;
-mod dream_memory;
 mod message_record;
 mod privilege_auth;
 mod rate_limit;
 mod role_avatar;
-
-pub use dream_memory::migrate_legacy_dream_memory;
 
 use sqlx::mysql::MySqlConnection;
 use sqlx::sqlite::SqliteConnection;
