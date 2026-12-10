@@ -197,15 +197,17 @@ impl App {
                         self.selected.select((!self.components.is_empty()).then_some(index));
                         self.show_selected();
                     }
-                    Effect::Template => {
-                        match InstallForm::new(value["yaml"].as_str().unwrap_or_default()) {
-                            Ok(form) => {
-                                self.mode = Mode::Install(form);
-                                self.status = "↑↓ / Tab 选择字段，直接输入；←→ 切换选项；Ctrl+U 清空；F2 显示密码；Ctrl+S 提交，Esc 取消".into();
-                            }
-                            Err(error) => self.status = format!("无法加载安装表单：{error}"),
+                    Effect::Template => match InstallForm::new(&value) {
+                        Ok(form) => {
+                            self.mode = Mode::Install(form);
+                            let embedded = value["embedded_version"]
+                                .as_str()
+                                .map(|version| format!("本构建内置紫幻本体 {version}；"))
+                                .unwrap_or_default();
+                            self.status = format!("{embedded}↑↓ / Tab 选择字段，直接输入；←→ 切换选项；Ctrl+U 清空；F2 显示密码；Ctrl+S 提交，Esc 取消");
                         }
-                    }
+                        Err(error) => self.status = format!("无法加载安装表单：{error}"),
+                    },
                     Effect::Config(id) => self.edit(
                         EditPurpose::Config(id),
                         value["yaml"].as_str().unwrap_or_default().into(),

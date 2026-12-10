@@ -7,6 +7,7 @@
             </div>
         </div>
         <t-alert v-if="error" theme="error" :message="error" class="page-alert" />
+        <t-alert v-if="blockedReason" theme="warning" :message="blockedReason" class="page-alert" />
         <t-card :bordered="false">
             <template v-if="!request">
                 <h3 class="picker-title">选择组件类型</h3>
@@ -30,10 +31,10 @@
                         <t-form-item label="组件名称" required><t-input v-model="request.name"
                                 :disabled="busy" /></t-form-item>
                         <t-form-item label="版本"><t-select v-if="selected.value === 'zihuan' && releaseOptions"
-                                v-model="request.version" :options="releaseOptions" :disabled="busy" filterable
-                                creatable /><t-input v-else v-model="request.version" :disabled="busy" /></t-form-item>
+                                v-model="request.version" :options="releaseOptions" :disabled="busy || localNative" filterable
+                                creatable /><t-input v-else v-model="request.version" :disabled="busy || localNative" /></t-form-item>
                     </div>
-                    <t-form-item label="安装方式" required><t-radio-group v-model="request.install_method" :disabled="busy"
+                    <t-form-item label="安装方式" required><t-radio-group v-model="request.install_method" :disabled="busy || !methods.length"
                             :options="methods" @change="syncMethod" /></t-form-item>
                     <template v-if="config && selected.value !== 'sqlite'">
                         <div class="access-options"><t-checkbox v-model="config.expose_public_access"
@@ -55,12 +56,14 @@
                                 @change="value => field.target[field.key] = value" />
                         </t-form-item>
                     </div>
+                    <t-alert v-if="localNative && embeddedVersion" theme="info"
+                        :message="`将释放本构建内置的紫幻本体 ${embeddedVersion}，组件版本按内置版本记录。`" />
                     <t-alert v-if="hint" theme="info" :message="hint" />
                 </t-form>
             </template>
         </t-card>
         <div class="install-actions"><t-button variant="outline" :disabled="busy"
-                @click="$emit('close')">取消</t-button><t-button theme="primary" :disabled="!request || loading"
+                @click="$emit('close')">取消</t-button><t-button theme="primary" :disabled="!request || loading || !request.install_method"
                 :loading="busy" @click="submit">{{
                     request?.install_method.startsWith('command_') ? '生成安装命令' : '开始安装' }}</t-button></div>
     </div>
@@ -81,7 +84,7 @@ import qq from '../src/assets/icons/qq.svg';
 const props = defineProps({ api: { type: Function, required: true } });
 const emit = defineEmits(['close', 'installed']);
 const request = ref(null), selected = ref(null), loading = ref(false), busy = ref(false), error = ref('');
-const releaseOptions = ref(null);
+const releaseOptions = ref(null), methodOptions = ref([]), embeddedVersion = ref('');
 const options = [
     { value: 'zihuan', label: '紫幻本体', description: '紫幻服务', icon: logo },
     { value: 'mysql', label: 'MySQL', description: '关系数据库', icon: mysql },
@@ -93,13 +96,15 @@ const options = [
     { value: 'wechat_pad', label: 'WeChatPadPro', description: '微信', icon: wechat },
     { value: 'napcat', label: 'NapCat', description: 'QQ', icon: qq },
 ];
-const methodNames = { docker: '本机 Docker', native: '本机 native 安装', binary: '本机包管理器', embedded: '内嵌数据库', command_docker: 'Docker 安装命令', command_native: 'native 安装命令', command_binary: '包管理器安装命令' };
-const methods = computed(() => {
-    const kind = selected.value?.value;
-    const allowed = kind === 'zihuan' ? ['docker', 'native'] : kind === 'sqlite' ? ['embedded'] : kind === 'wechat_pad' ? ['docker', 'command_docker'] : kind === 'napcat' ? ['docker', 'native', 'command_docker', 'command_native'] : ['docker', 'binary', 'command_docker', 'command_binary'];
-    return allowed.map(value => ({ value, label: methodNames[value] }));
+const methodNames = { docker: 'Docker', native: 'Native', binary: 'Native', embedded: '内嵌数据库', command_docker: 'Docker 安装命令', command_native: 'Native 安装命令', command_binary: 'Native 安装命令' };
+const methods = computed(() => methodOptions.value.filter(item => item.available).map(item => ({ value: item.id, label: item.label || methodNames[item.id] })));
+const blockedReason = computed(() => {
+    if (!request.value || methods.value.length) return '';
+    const reasons = [...new Set(methodOptions.value.map(item => item.reason).filter(Boolean))];
+    return reasons.length ? `当前环境没有可用的安装方式：${reasons.join('；')}` : '当前环境没有可用的安装方式。';
 });
 const config = computed(() => request.value?.detailed_config);
+const localNative = computed(() => request.value?.install_method === 'native');
 const fields = computed(() => {
     if (!request.value) return [];
     const result = [];
@@ -107,8 +112,12 @@ const fields = computed(() => {
     const kind = selected.value.value;
     if (kind === 'zihuan') {
         const metadata = request.value.extra_install_metadata;
-        if (request.value.install_method === 'docker') add(metadata, 'image', 'Docker 镜像');
-        else { add(metadata, 'source', '发布目录或发布包 URL', 'text', '留空时下载官方发布包'); }
+        const method = request.value.install_method;
+        if (method === 'docker' || method === 'command_docker') add(metadata, 'image', 'Docker 镜像');
+        else if (method === 'native') {
+            add(metadata, 'source', '发布目录或发布包 URL（可选）', 'text', '留空时释放内置运行时');
+            add(metadata, 'install_dir', 'Native 安装目录（可选）', 'text', '留空使用组件目录');
+        } else if (method === 'command_native') add(metadata, 'source', '发布包 URL（可选）', 'text', '留空时下载对应版本的发布包');
         add(metadata, 'host', '监听地址'); add(metadata, 'port', '端口', 'number');
         return result;
     }
@@ -147,16 +156,27 @@ async function select(item) {
     loading.value = true; error.value = '';
     try {
         const template = await props.api(`template/${item.value}`);
+        methodOptions.value = Array.isArray(template.methods) ? template.methods : [];
+        embeddedVersion.value = template.embedded_version || '';
         const parsed = await props.api('parse-install', 'POST', { yaml: template.yaml });
         selected.value = item; request.value = parsed.request;
+        if (!methods.value.some(method => method.value === request.value.install_method)) {
+            request.value.install_method = methods.value[0]?.value || '';
+        }
+        syncMethod();
         if (item.value === 'zihuan') await loadReleases(); else releaseOptions.value = null;
     } catch (failure) { error.value = failure.message || String(failure); }
     finally { loading.value = false; }
 }
-function syncMethod() { if (config.value) config.value.install_method = request.value.install_method.includes('docker') ? 'docker' : 'binary'; }
+function syncMethod() {
+    if (config.value) config.value.install_method = request.value.install_method.includes('docker') ? 'docker' : 'binary';
+    if (localNative.value && embeddedVersion.value) request.value.version = embeddedVersion.value;
+    else if (embeddedVersion.value && request.value.version === embeddedVersion.value) request.value.version = 'latest';
+}
 async function submit() {
     if (!request.value || busy.value) return;
     if (!request.value.name.trim()) { error.value = '请填写组件名称'; return; }
+    if (!request.value.install_method) { error.value = blockedReason.value || '当前环境没有可用的安装方式'; return; }
     busy.value = true; error.value = '';
     try { syncMethod(); const result = await props.api('components/install', 'POST', request.value); emit('installed', result); }
     catch (failure) { error.value = failure.message || String(failure); }

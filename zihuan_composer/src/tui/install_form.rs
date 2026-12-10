@@ -14,13 +14,14 @@ enum Input {
     Password,
     Number(u64),
     Toggle,
-    Choice(Vec<(&'static str, &'static str)>),
+    Choice(Vec<(String, String)>),
 }
 #[derive(Clone, Copy)]
 enum When {
     Always,
     Docker,
     Native,
+    LocalNative,
     Public,
     Target,
 }
@@ -39,12 +40,42 @@ pub(super) struct InstallForm {
     cursor: usize,
     reveal: bool,
     list: ListState,
+    embedded_version: Option<String>,
 }
 
 impl InstallForm {
-    pub fn new(yaml: &str) -> Result<Self, String> {
+    pub fn new(template: &Value) -> Result<Self, String> {
         let request: InstallComponentRequest =
-            serde_yaml::from_str(yaml).map_err(|error| error.to_string())?;
+            serde_yaml::from_str(template["yaml"].as_str().unwrap_or_default())
+                .map_err(|error| error.to_string())?;
+        let methods = template["methods"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item["available"].as_bool().unwrap_or(false))
+                    .filter_map(|item| {
+                        Some((
+                            item["id"].as_str()?.to_string(),
+                            item["label"].as_str()?.to_string(),
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if methods.is_empty() {
+            let reasons = template["methods"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["reason"].as_str())
+                .collect::<Vec<_>>();
+            return Err(if reasons.is_empty() {
+                "当前环境没有可用的安装方式".to_string()
+            } else {
+                format!("当前环境没有可用的安装方式：{}", reasons.join("；"))
+            });
+        }
         let mut form = Self {
             request: serde_json::to_value(request).map_err(|error| error.to_string())?,
             fields: vec![],
@@ -52,27 +83,11 @@ impl InstallForm {
             cursor: 0,
             reveal: false,
             list: ListState::default(),
+            embedded_version: template["embedded_version"].as_str().map(ToOwned::to_owned),
         };
         let kind = form.request["component_type"].as_str().unwrap_or_default().to_owned();
         form.add("/name", "组件名称（必填）", Input::Text, When::Always);
         form.add("/version", "版本", Input::Text, When::Always);
-        let methods = match kind.as_str() {
-            "zihuan" => vec![("docker", "本机 Docker"), ("native", "本机 native 安装")],
-            "sqlite" => vec![("embedded", "内嵌数据库")],
-            "wechat_pad" => vec![("docker", "本机 Docker"), ("command_docker", "Docker 安装命令")],
-            "napcat" => vec![
-                ("docker", "本机 Docker"),
-                ("native", "本机 native 安装"),
-                ("command_docker", "Docker 安装命令"),
-                ("command_native", "native 安装命令"),
-            ],
-            _ => vec![
-                ("docker", "本机 Docker"),
-                ("binary", "本机包管理器"),
-                ("command_docker", "Docker 安装命令"),
-                ("command_binary", "包管理器安装命令"),
-            ],
-        };
         form.add("/install_method", "安装方式（← → 切换）", Input::Choice(methods), When::Always);
         if kind == "zihuan" {
             let prefix = "/extra_install_metadata";
@@ -80,9 +95,15 @@ impl InstallForm {
                 ("image", "Docker 镜像", Input::Text, When::Docker),
                 (
                     "source",
-                    "发布目录或发布包 URL（留空下载官方发布包）",
+                    "发布目录或发布包 URL（留空释放内置运行时）",
                     Input::Text,
                     When::Native,
+                ),
+                (
+                    "install_dir",
+                    "Native 安装目录（留空使用组件目录）",
+                    Input::Text,
+                    When::LocalNative,
                 ),
                 ("host", "监听地址", Input::Text, When::Always),
                 ("port", "端口", Input::Number(65535), When::Always),
@@ -178,6 +199,7 @@ impl InstallForm {
                 }
             }
         }
+        form.sync_native_version();
         form.reset_cursor();
         Ok(form)
     }
@@ -202,8 +224,28 @@ impl InstallForm {
             .map(|field| field.value.as_str())
             .unwrap_or_default()
     }
+    fn sync_native_version(&mut self) {
+        let Some(version) = self.embedded_version.clone() else {
+            return;
+        };
+        let native = self
+            .fields
+            .iter()
+            .find(|field| field.path == "/install_method")
+            .is_some_and(|field| field.value == "native");
+        let Some(field) = self.fields.iter_mut().find(|field| field.path == "/version") else {
+            return;
+        };
+        if native {
+            field.value = version;
+        } else if field.value == version {
+            field.value = "latest".to_string();
+        }
+    }
     fn visible(&self) -> Vec<usize> {
-        let docker = self.value("/install_method").contains("docker");
+        let method = self.value("/install_method");
+        let docker = method.contains("docker");
+        let local_native = matches!(method, "native" | "binary");
         let public = self.value("/detailed_config/expose_public_access") == "true";
         let target = self.value("/detailed_config/use_target_machine_address") == "true";
         self.fields
@@ -213,6 +255,7 @@ impl InstallForm {
                 When::Always => true,
                 When::Docker => docker,
                 When::Native => !docker,
+                When::LocalNative => local_native,
                 When::Public => public,
                 When::Target => public && target,
             })
@@ -251,6 +294,12 @@ impl InstallForm {
         if request["name"].as_str().unwrap_or_default().trim().is_empty() {
             return Err("请填写组件名称".into());
         }
+        let source = request["extra_install_metadata"]["source"].as_str().unwrap_or_default();
+        if request["install_method"].as_str() == Some("native") && source.trim().is_empty() {
+            if let Some(version) = &self.embedded_version {
+                request["version"] = Value::String(version.clone());
+            }
+        }
         if request["detailed_config"].is_object() {
             request["detailed_config"]["install_method"] = Value::String(
                 if request["install_method"].as_str().unwrap_or_default().contains("docker") {
@@ -285,6 +334,7 @@ impl InstallForm {
                 self.reset_cursor();
             }
             _ => {
+                let mut method_changed = false;
                 if let Some(index) = visible.get(self.selected) {
                     let field = &mut self.fields[*index];
                     match &field.input {
@@ -296,14 +346,15 @@ impl InstallForm {
                         {
                             let current = choices
                                 .iter()
-                                .position(|(value, _)| *value == field.value)
+                                .position(|(value, _)| value == &field.value)
                                 .unwrap_or(0);
                             let next = if key.code == KeyCode::Left {
                                 (current + choices.len() - 1) % choices.len()
                             } else {
                                 (current + 1) % choices.len()
                             };
-                            field.value = choices[next].0.into();
+                            field.value = choices[next].0.clone();
+                            method_changed = field.path == "/install_method";
                         }
                         Input::Toggle
                             if matches!(
@@ -327,6 +378,9 @@ impl InstallForm {
                             }
                         }
                     }
+                }
+                if method_changed {
+                    self.sync_native_version();
                 }
             }
         }
@@ -364,7 +418,7 @@ impl InstallForm {
                 let mut value = match &field.input {
                     Input::Choice(choices) => choices
                         .iter()
-                        .find(|(value, _)| *value == field.value)
+                        .find(|(value, _)| value == &field.value)
                         .map(|(_, label)| format!("← {label} →"))
                         .unwrap_or_default(),
                     Input::Toggle => if field.value == "true" {

@@ -242,7 +242,7 @@ pub async fn list_components(_req: &mut Request, res: &mut Response) {
 
 #[handler]
 pub async fn install_component(req: &mut Request, res: &mut Response, depot: &mut Depot) {
-    let request: InstallComponentRequest = match req.parse_json().await {
+    let mut request: InstallComponentRequest = match req.parse_json().await {
         Ok(value) => value,
         Err(err) => return render_error(res, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -276,6 +276,35 @@ pub async fn install_component(req: &mut Request, res: &mut Response, depot: &mu
         Ok(_) => {}
         Err(error) => return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error),
     }
+    let environment = crate::orchestrator::detect_environment().await;
+    let install_method = match crate::installation::capability::validate_install(
+        &request.component_type,
+        &request.install_method,
+        &request.extra_install_metadata,
+        &environment,
+    ) {
+        Ok(method) => method,
+        Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error),
+    };
+    request.install_method = install_method;
+    if request.component_type == "zihuan" && request.install_method.starts_with("command_") {
+        let install_command = match crate::self_install::generate_install_command(&request) {
+            Ok(command) => command,
+            Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error),
+        };
+        let mut component = component_from_request(&request, "command_generated");
+        component.extra_install_metadata["install_command"] =
+            Value::String(install_command.clone());
+        component.updated_at = chrono::Utc::now().to_rfc3339();
+        if let Err(error) = save_component_record(&component) {
+            return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error);
+        }
+        return res.render(Json(serde_json::json!({
+            "component": component,
+            "install_command": install_command,
+            "connections": []
+        })));
+    }
     if request.component_type == "zihuan" {
         return crate::self_install::install(request, depot, res).await;
     }
@@ -302,16 +331,6 @@ pub async fn install_component(req: &mut Request, res: &mut Response, depot: &mu
             Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error),
         };
     }
-    if !matches!(
-        request.install_method.as_str(),
-        "docker" | "binary" | "command_docker" | "command_binary"
-    ) {
-        return render_error(
-            res,
-            StatusCode::BAD_REQUEST,
-            "Unsupported component installation method".to_string(),
-        );
-    }
     let mut detailed_config = match request.detailed_config.clone() {
         Some(config) => config,
         None => {
@@ -335,7 +354,7 @@ pub async fn install_component(req: &mut Request, res: &mut Response, depot: &mu
             "installing"
         },
     );
-    if request.install_method == "binary" {
+    if request.install_method == "native" {
         if let Some(command) = binary_uninstall_command(&request.component_type) {
             component.extra_install_metadata["uninstall_command"] = Value::String(command);
         }
@@ -694,7 +713,7 @@ pub async fn delete_component(req: &mut Request, depot: &mut Depot, res: &mut Re
             if let Err(error) = crate::self_install::uninstall(&target_for_task).await {
                 failure = Some(error);
             }
-        } else if target_for_task.installation_method == "binary" {
+        } else if matches!(target_for_task.installation_method.as_str(), "native" | "binary") {
             if let Err(error) = crate::native::uninstall(&target_for_task).await {
                 failure = Some(error);
             }

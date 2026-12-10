@@ -40,6 +40,7 @@ interface EnvironmentInfo {
   os_detail?: string;
   docker_available: boolean;
   docker_compose_available: boolean;
+  docker_daemon_available: boolean;
   binary_install_available: boolean;
   compiler_version?: string;
   http_proxy?: string;
@@ -112,12 +113,12 @@ const statuses: Record<string, string> = {
 
 const methodNames: Record<string, string> = {
   docker: "Docker",
-  native: "native",
-  binary: "本机包管理器",
+  native: "Native",
+  binary: "Native",
   embedded: "内嵌数据库",
   command_docker: "Docker 安装命令",
-  command_native: "native 安装命令",
-  command_binary: "包管理器安装命令",
+  command_native: "Native 安装命令",
+  command_binary: "Native 安装命令",
 };
 
 const titles: Record<PageKey, string> = {
@@ -126,7 +127,7 @@ const titles: Record<PageKey, string> = {
 };
 
 const descriptions: Record<string, string> = {
-  environment: "查看宿主机的 Docker、native 安装能力及本地服务，配置安装下载代理。",
+  environment: "查看宿主机的 Docker、Native 安装能力及本地服务，配置安装下载代理。",
 };
 
 const proxyModes = [

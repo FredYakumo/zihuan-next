@@ -214,6 +214,7 @@ pub struct EnvironmentInfo {
     pub os_detail: String,
     pub docker_available: bool,
     pub docker_compose_available: bool,
+    pub docker_daemon_available: bool,
     pub binary_install_available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary_install_reason: Option<String>,
@@ -245,6 +246,8 @@ pub async fn detect_environment() -> EnvironmentInfo {
     let os_detail = detailed_os_name().await;
     let docker_available = check_command("docker", &["--version"]).await;
     let docker_compose_available = check_command("docker", &["compose", "version"]).await;
+    let docker_daemon_available = docker_available
+        && check_command("docker", &["info", "--format", "{{.ServerVersion}}"]).await;
     let (binary_install_available, binary_install_reason) =
         detect_binary_installation_support().await;
     let (napcat_native_available, napcat_native_reason) = detect_napcat_native_support().await;
@@ -266,6 +269,7 @@ pub async fn detect_environment() -> EnvironmentInfo {
         os_detail,
         docker_available,
         docker_compose_available,
+        docker_daemon_available,
         binary_install_available,
         binary_install_reason,
         wsl_available,
