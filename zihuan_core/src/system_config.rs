@@ -277,22 +277,6 @@ fn default_api_key_enabled() -> bool {
 /// Compatibility surface for settings callers while credentials live in UserPermission.
 pub fn load_global_settings() -> Result<GlobalSettings> {
     let mut settings = load_section::<GlobalSettingsSection>()?;
-    if !settings.model_http_service.api_keys.is_empty() {
-        let mut keys = crate::storage::user_permission::model_api_keys()?;
-        for legacy in &settings.model_http_service.api_keys {
-            if !keys.iter().any(|key| key.id == legacy.id) {
-                keys.push(legacy.clone());
-            }
-        }
-        crate::storage::user_permission::replace_model_api_keys(&keys)?;
-        with_document_lock(|| {
-            let mut root = load_system_config_root()?;
-            if let Some(keys) = root.pointer_mut("/global_settings/model_http_service/api_keys") {
-                *keys = serde_json::json!([]);
-            }
-            write_system_config_root(&root)
-        })?;
-    }
     settings.model_http_service.api_keys = crate::storage::user_permission::model_api_keys()?;
     Ok(settings)
 }

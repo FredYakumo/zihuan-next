@@ -1,6 +1,5 @@
 pub mod ddl;
 mod migrate;
-pub mod migration_task;
 
 use sqlx::mysql::MySqlConnection;
 use sqlx::sqlite::SqliteConnection;

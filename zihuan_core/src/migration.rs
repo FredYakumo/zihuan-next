@@ -1,6 +1,3 @@
-use std::io::{BufRead, BufReader};
-
-use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use crate::error::Result;
@@ -132,41 +129,6 @@ pub async fn insert_usage(
         .bind(record.time_to_first_token_ms)
         .execute(executor)
         .await?;
-    Ok(())
-}
-
-pub async fn import_legacy_usage(database: &SystemDatabase) -> Result<()> {
-    const NAME: &str = "002_import_usage_jsonl";
-    if applied(database, NAME).await? {
-        return Ok(());
-    }
-    let path = crate::system_config::application_data_dir().join("model_usage/usage.jsonl");
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return mark_applied(database, NAME).await;
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let mut transaction = database.pool.begin().await?;
-    for (index, line) in BufReader::new(file).lines().enumerate() {
-        let line = line?;
-        let record: ModelUsageRecord = serde_json::from_str(&line)?;
-        let id = format!("legacy-{:x}", Sha256::digest(format!("{index}:{line}").as_bytes()));
-        insert_usage(database, &mut transaction, &id, &record).await?;
-    }
-    sqlx::query("INSERT INTO zihuan_settings.migrations (name) VALUES (?)")
-        .bind(NAME)
-        .execute(&mut *transaction)
-        .await?;
-    transaction.commit().await?;
-    Ok(())
-}
-
-pub async fn skip_legacy_usage(database: &SystemDatabase) -> Result<()> {
-    if !applied(database, "002_import_usage_jsonl").await? {
-        mark_applied(database, "002_import_usage_jsonl").await?;
-    }
     Ok(())
 }
 

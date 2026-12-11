@@ -116,11 +116,6 @@ pub async fn get_value(redis_ref: &Arc<RedisConfig>, key: &str) -> Result<Option
     redis_with_retry!("GET", key, redis_ref, |conn| conn.get(key))
 }
 
-/// Read a string and delete the key in one round trip, for one-shot migrations.
-pub async fn take_value(redis_ref: &Arc<RedisConfig>, key: &str) -> Result<Option<String>> {
-    redis_with_retry!("GETDEL", key, redis_ref, |conn| conn.get_del(key))
-}
-
 pub async fn del_value(redis_ref: &Arc<RedisConfig>, key: &str) -> Result<i32> {
     redis_with_retry!("DEL", key, redis_ref, |conn| conn.del(key))
 }

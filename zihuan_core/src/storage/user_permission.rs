@@ -104,24 +104,6 @@ pub async fn grant_temporary(
 /// Command policy rows share UserPermission with user levels. Reserved '*' subjects
 /// represent channel-wide policies; payload preserves existing QQ/API/custom rule semantics.
 pub fn command_records() -> Result<Vec<crate::config::StoredConfigRecord>> {
-    let root = crate::config::ConfigCenter::shared().load_root()?;
-    for record in &root.configs.command_permissions {
-        save_command_record(record)?;
-    }
-    let legacy_ids: std::collections::HashSet<_> = root
-        .configs
-        .command_permissions
-        .iter()
-        .map(|record| record.config_id.clone())
-        .collect();
-    if !root.configs.command_permissions.is_empty() {
-        crate::config::ConfigCenter::shared().update_root(|root| {
-            root.configs
-                .command_permissions
-                .retain(|record| !legacy_ids.contains(&record.config_id));
-            Ok(())
-        })?;
-    }
     crate::runtime::run_outside_async_runtime(|| {
         crate::system_database::with_database(async |database| {
             let rows = sqlx::query("SELECT payload FROM zihuan_settings.user_permission WHERE agent_id = '*' AND user_id = '*' AND permission_key LIKE 'command:%' ORDER BY permission_key").fetch_all(&database.pool).await?;

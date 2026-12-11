@@ -274,7 +274,6 @@ pub fn with_database<T>(operation: impl AsyncFnOnce(&SystemDatabase) -> Result<T
     RUNTIME.block_on(async {
         if database.is_none() {
             let opened = SystemDatabase::open(&configured_connection()?).await?;
-            crate::migration::import_legacy_usage(&opened).await?;
             *database = Some(opened);
         }
         operation(database.as_ref().unwrap()).await
@@ -316,7 +315,6 @@ pub fn change(connection_id: &str, migrate: bool) -> Result<SystemDatabaseSettin
             if migrate {
                 crate::migration::migrate(current.as_ref().unwrap(), &target).await?;
             }
-            crate::migration::skip_legacy_usage(&target).await?;
             save_section::<SystemDatabaseSection>(&SystemDatabaseSettings {
                 connection_id: connection_id.to_string(),
             })?;
