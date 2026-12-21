@@ -2234,6 +2234,150 @@ fn explorer_store(
     Ok((id, embedding, connections, Some(agent)))
 }
 
+#[handler]
+pub async fn library_stats(req: &mut Request, res: &mut Response, _depot: &mut Depot) {
+    let id = req.param::<String>("library_id").unwrap_or_default();
+    let kind = req.query::<String>("kind").unwrap_or_default();
+    let result = match kind.as_str() {
+        "messages" => message_statistics(&id).await,
+        "contexts" => context_statistics(&id).await,
+        "memories" if id == "__local_markdown__" => {
+            match tokio::task::spawn_blocking(local_memory_statistics).await {
+                Ok(result) => result,
+                Err(error) => return render_internal_error(res, error),
+            }
+        }
+        "images" | "memories" => {
+            match tokio::task::spawn_blocking(move || retrieval_statistics(&id, kind == "images")).await {
+                Ok(result) => result,
+                Err(error) => return render_internal_error(res, error),
+            }
+        }
+        _ => return render_bad_request(res, "Invalid library kind".into()),
+    };
+    match result {
+        Ok(stats) => res.render(Json(stats)),
+        Err(error) => render_internal_error(res, error),
+    }
+}
+
+fn local_memory_statistics() -> zihuan_core::error::Result<Value> {
+    use zihuan_core::storage::{LocalMemoryStore, MemoryCategory};
+    let store = LocalMemoryStore::in_app_data_dir();
+    let mut counts = Vec::new();
+    let mut latest = None;
+    for category in [MemoryCategory::Person, MemoryCategory::Concept, MemoryCategory::Behavioral] {
+        let records = store.list_category(category, None, usize::MAX)?;
+        counts.push(records.len());
+        latest = latest.max(records.first().map(|hit| hit.record.updated_at().to_owned()));
+    }
+    Ok(json!({"total": counts.iter().sum::<usize>(), "counts": counts, "latest": latest}))
+}
+
+async fn context_statistics(id: &str) -> zihuan_core::error::Result<Value> {
+    let connection = resolve_agent_rdb_connection(id).await?;
+    let (users, total) = zihuan_core::storage::context_store::sessions(&connection, id, 0, 1, None).await?;
+    let latest = users.first().and_then(|user| user.last_time.as_deref());
+    let since = (chrono::Utc::now().date_naive() - chrono::Duration::days(89)).to_string();
+    macro_rules! fetch_turns {
+        ($config:expr) => {{
+            let pool = $config.pool.as_ref().ok_or_else(|| zihuan_core::string_error!("Database unavailable"))?;
+            let summary = sqlx::query("SELECT COUNT(*) AS turns, CAST(COALESCE(SUM(total_tokens), 0) AS SIGNED) AS tokens FROM qq_chat_context_turn WHERE agent_id = ?")
+                .bind(id).fetch_one(pool).await?;
+            let rows = sqlx::query("SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS cnt FROM qq_chat_context_turn WHERE agent_id = ? AND created_at >= ? GROUP BY day")
+                .bind(id).bind(since).fetch_all(pool).await?;
+            let mut daily = Map::new();
+            for row in rows {
+                daily.insert(row.try_get("day")?, json!(row.try_get::<i64, _>("cnt")?));
+            }
+            Ok(json!({
+                "total": total,
+                "latest": latest,
+                "turns": summary.try_get::<i64, _>("turns")?,
+                "tokens": summary.try_get::<i64, _>("tokens")?,
+                "daily": daily
+            }))
+        }};
+    }
+    match connection {
+        RelationalDbConnection::MySql(config) => fetch_turns!(config),
+        RelationalDbConnection::Sqlite(config) => fetch_turns!(config),
+    }
+}
+
+async fn message_statistics(id: &str) -> zihuan_core::error::Result<Value> {
+    let connection = library_rdb(id).await?;
+    let since = (chrono::Local::now().date_naive() - chrono::Duration::days(89)).to_string();
+    macro_rules! fetch_stats {
+        ($config:expr, $date:expr) => {{
+            let pool = $config.pool.as_ref().ok_or_else(|| zihuan_core::string_error!("Database unavailable"))?;
+            let summary = sqlx::query("SELECT COUNT(*) AS total, CAST(MAX(send_time) AS CHAR) AS latest FROM message_record")
+                .fetch_one(pool).await?;
+            let sql = format!("SELECT {} AS day, COUNT(*) AS cnt FROM message_record WHERE send_time >= ? GROUP BY day", $date);
+            let rows = sqlx::query(&sql).bind(since).fetch_all(pool).await?;
+            let mut daily = Map::new();
+            for row in rows {
+                daily.insert(row.try_get("day")?, json!(row.try_get::<i64, _>("cnt")?));
+            }
+            Ok(json!({
+                "total": summary.try_get::<i64, _>("total")?,
+                "latest": summary.try_get::<Option<String>, _>("latest")?,
+                "daily": daily
+            }))
+        }};
+    }
+    match connection {
+        RelationalDbConnection::MySql(config) => fetch_stats!(config, "DATE_FORMAT(send_time, '%Y-%m-%d')"),
+        RelationalDbConnection::Sqlite(config) => fetch_stats!(config, "substr(send_time, 1, 10)"),
+    }
+}
+
+fn retrieval_statistics(id: &str, images: bool) -> zihuan_core::error::Result<Value> {
+    use zihuan_core::retrieval::{RetrievalBackend, RetrievalStoreRef};
+    let store = RetrievalStoreRef::resolve(id, &load_connections()?)?;
+    let schemas = if images {
+        vec![RetrievalSchema::ImageSemantic]
+    } else {
+        vec![RetrievalSchema::PersonMemory, RetrievalSchema::ConceptMemory, RetrievalSchema::BehavioralMemory]
+    };
+    let mut counts = Vec::new();
+    let mut latest = None;
+    for schema in schemas {
+        let (count, timestamp) = match store.backend() {
+            RetrievalBackend::Elasticsearch => {
+                let data = store.elasticsearch(schema)?.explorer_statistics()?;
+                (data["hits"]["total"]["value"].as_u64(),
+                 data["aggregations"]["latest"]["value_as_string"].as_str().map(String::from))
+            }
+            RetrievalBackend::Weaviate => {
+                let reference = store.weaviate(schema)?;
+                let class = &reference.class_name;
+                let recent = if images {
+                    format!("Get {{ {class}(limit: 1, sort: [{{path: [\"_lastUpdateTimeUnix\"], order: desc}}]) {{ _additional {{ lastUpdateTimeUnix }} }} }}")
+                } else {
+                    format!("Get {{ {class}(limit: 1, sort: [{{path: [\"updated_at\"], order: desc}}]) {{ updated_at }} }}")
+                };
+                let data = reference.execute_graphql_query(&format!(
+                    "{{ Aggregate {{ {class} {{ meta {{ count }} }} }} {recent} }}"
+                ))?;
+                let row = &data["data"]["Get"][class.as_str()][0];
+                let timestamp = if images {
+                    row["_additional"]["lastUpdateTimeUnix"].as_str()
+                        .and_then(|value| value.parse().ok())
+                        .and_then(chrono::DateTime::from_timestamp_millis)
+                        .map(|time| time.to_rfc3339())
+                } else {
+                    row["updated_at"].as_str().map(String::from)
+                };
+                (data["data"]["Aggregate"][class.as_str()][0]["meta"]["count"].as_u64(), timestamp)
+            }
+        };
+        counts.push(count.ok_or_else(|| zihuan_core::string_error!("Missing aggregate count"))?);
+        latest = latest.max(timestamp);
+    }
+    Ok(json!({"total": counts.iter().sum::<u64>(), "latest": latest, "counts": counts}))
+}
+
 fn load_service_and_connections(
     service_id: &str,
 ) -> zihuan_core::error::Result<(

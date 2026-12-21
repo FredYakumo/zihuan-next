@@ -435,6 +435,7 @@ pub fn build_router(
                 .push(Router::with_path("mysql").get(explorer::query_mysql))
                 .push(
                     Router::with_path("libraries/<library_id>")
+                        .push(Router::with_path("stats").get(explorer::library_stats))
                         .push(Router::with_path("messages").get(explorer::query_service_messages))
                         .push(Router::with_path("memories").get(explorer::query_service_memories))
                         .push(Router::with_path("images").get(explorer::query_service_images)),

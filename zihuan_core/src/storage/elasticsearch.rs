@@ -178,6 +178,12 @@ impl ElasticsearchRef {
             .ok_or_else(|| crate::string_error!("Elasticsearch connection is closed"))
     }
 
+    pub fn explorer_statistics(&self) -> Result<Value> {
+        let mut body = json!({"size": 0, "track_total_hits": true});
+        body["aggs"] = json!({"latest": {"max": {"field": "updated_at"}}});
+        self.request(reqwest::Method::POST, &format!("/{}/_search", self.index_name), Some(body))
+    }
+
     pub(crate) fn request(
         &self,
         method: reqwest::Method,
@@ -551,7 +557,7 @@ pub fn upsert_elasticsearch_image(
     if let Some(vector) = name_vector.as_deref() {
         validate_vector(reference, vector)?;
     }
-    let body = json!({"media_id":media.media_id,"original_source":media.original_source,"rustfs_path":media.rustfs_path,"name":media.name,"description":media.description,"description_vector":description_vector,"name_vector":name_vector,"mime_type":media.mime_type,"source":media.source.to_string()});
+    let body = json!({"updated_at":Utc::now().to_rfc3339(),"media_id":media.media_id,"original_source":media.original_source,"rustfs_path":media.rustfs_path,"name":media.name,"description":media.description,"description_vector":description_vector,"name_vector":name_vector,"mime_type":media.mime_type,"source":media.source.to_string()});
     reference.request(
         reqwest::Method::PUT,
         &format!("/{}/_doc/media-{}", reference.index_name, media.media_id),
@@ -951,7 +957,7 @@ fn index_definition(reference: &ElasticsearchRef) -> Result<Value> {
             json!({"access_level":{"type":"integer"},"key":text,"content":text,"embedding":embedding,"expires_at":{"type":"date"},"sender_id_list":{"type":"keyword"},"group_id_list":{"type":"keyword"},"created_at":{"type":"date"},"updated_at":{"type":"date"}})
         }
         RetrievalSchema::ImageSemantic => {
-            json!({"media_id":{"type":"keyword"},"original_source":{"type":"keyword","index":false},"rustfs_path":{"type":"keyword"},"name":text,"description":text,"description_vector":{"type":"dense_vector","dims":reference.vector_dimensions,"index":true,"similarity":"cosine"},"name_vector":{"type":"dense_vector","dims":reference.vector_dimensions,"index":true,"similarity":"cosine"},"mime_type":{"type":"keyword"},"source":{"type":"keyword"}})
+            json!({"updated_at":{"type":"date"},"media_id":{"type":"keyword"},"original_source":{"type":"keyword","index":false},"rustfs_path":{"type":"keyword"},"name":text,"description":text,"description_vector":{"type":"dense_vector","dims":reference.vector_dimensions,"index":true,"similarity":"cosine"},"name_vector":{"type":"dense_vector","dims":reference.vector_dimensions,"index":true,"similarity":"cosine"},"mime_type":{"type":"keyword"},"source":{"type":"keyword"}})
         }
         RetrievalSchema::QqMessage => {
             return Err(Error::ValidationError(
