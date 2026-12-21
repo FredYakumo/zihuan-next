@@ -7,12 +7,12 @@ import { type ChatContextFlowExposed } from "./ChatContextFlow";
 import { type ServiceCapability, useDataExplorerDetail } from "./useDataExplorer";
 import { useChatContext } from "./useChatContext";
 
-export function useDataExplorerDetailPage() {
+export function useDataExplorerDetailPage(selectedService?: string) {
   const route = useRoute();
   const router = useRouter();
-  const serviceId = String(route.params.serviceId ?? "");
+  const serviceId = selectedService || String(route.params.serviceId ?? "");
   const capability = String(route.params.capability ?? "") as ServiceCapability;
-  const { service, loadingService, unavailable, message, searchMessages, changeMessagePage, memory, memoryDialog, searchMemories, image, searchImages, mutateMemory, submitMemoryDialog } = useDataExplorerDetail(serviceId, capability);
+  const { library, service, loadingService, unavailable, message, searchMessages, changeMessagePage, memory, memoryDialog, searchMemories, image, searchImages, mutateMemory, submitMemoryDialog } = useDataExplorerDetail(serviceId, capability, route.params.libraryId as string | undefined);
   const context = useChatContext(serviceId);
   if (capability === "contexts") context.loadUsers();
   const { backend, loadingUsers, usersTotal, usersPage, usersQuery, searchUsers, refreshUsers, historyCursor, loadingHistory, loadHistory, compacted, associationIncomplete, users, selectedSenderId, selectedTitle, loadingContext, clearingContext, deletingTurnId, turns, archivedTurns, estimatedContextTokens, contextLimitTokens, contextStartedAt, lastMessageAt, hasActiveTurn, inputTokens, outputTokens, averageTokensPerSecond, averageCacheHitRate, loadUsers, clearSelection, clearContext, deleteTurn } = context;
@@ -209,6 +209,7 @@ export function useDataExplorerDetailPage() {
   }
 
   return {
+    library,
     serviceId,
     capability,
     service,

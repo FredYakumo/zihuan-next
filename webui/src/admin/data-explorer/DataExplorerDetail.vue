@@ -1,14 +1,14 @@
 <template>
   <section class="page data-explorer-detail-page">
-    <AdminPageHeader :breadcrumbs="detailBreadcrumbs" />
+    <AdminPageHeader v-if="!selectedService" :breadcrumbs="detailBreadcrumbs" />
 
-    <t-card v-if="loadingService" bordered><div class="empty-state">加载 Service 中…</div></t-card>
-    <t-card v-else-if="unavailable" bordered><div class="empty-state">该 Service 不存在，或未配置此数据检索能力。</div></t-card>
-    <t-card v-else-if="service" bordered header-bordered>
+    <t-card v-if="loadingService" bordered><div class="empty-state">加载数据源中…</div></t-card>
+    <t-card v-else-if="unavailable" bordered><div class="empty-state">数据源不存在或未配置此检索能力。</div></t-card>
+    <t-card v-else-if="service || library" bordered header-bordered>
       <template #title>
         <div class="service-card-title">
-          <span class="service-name">{{ service.name }}</span>
-          <t-tag variant="light">{{ serviceTypeLabel(service.role_service_type.type) }}</t-tag>
+          <span class="service-name">{{ library?.name ?? service?.name }}</span>
+          <t-tag variant="light">{{ service ? serviceTypeLabel(service.role_service_type.type) : library?.kind.type }}</t-tag>
         </div>
       </template>
 
@@ -128,7 +128,7 @@
           <t-input v-model="memory.query" placeholder="搜索全部记忆：事实、人物、行为" clearable @enter="searchMemories" />
           <t-input-number v-model="memory.limit" :min="1" :max="50" title="最多返回的记忆总数" />
           <t-button theme="primary" :loading="memory.loading" @click="searchMemories">搜索</t-button>
-          <t-button v-if="memory.mutable" variant="outline" @click="mutateMemory('create')">新建记忆</t-button>
+          <t-button v-if="!library && memory.mutable" variant="outline" @click="mutateMemory('create')">新建记忆</t-button>
         </div>
         <div v-if="memory.items.length" class="memory-list">
           <article v-for="item in memory.items" :key="`${item.category}:${item.object_id}`" class="memory-item">
@@ -149,7 +149,7 @@
             </template>
             <p v-else>{{ item.content }}</p>
             <div class="muted">级别 {{ item.access_level }} · 更新于 {{ item.updated_at }} · {{ item.backend }}</div>
-            <div v-if="item.mutable" class="memory-actions">
+            <div v-if="!library && item.mutable" class="memory-actions">
               <t-button variant="text" size="small" @click="mutateMemory('edit', item)">编辑</t-button>
               <t-button variant="text" theme="danger" size="small" @click="mutateMemory('delete', item)">删除</t-button>
             </div>
@@ -269,6 +269,7 @@
 </template>
 
 <script setup lang="ts">
+const { selectedService } = defineProps<{ selectedService?: string }>();
 import { computed } from "vue";
 import AdminPageHeader from "../components/AdminPageHeader.vue";
 const memoryCategoryOptions = [
@@ -325,6 +326,7 @@ const {
   serviceTypeLabel,
   matchLabel,
   formatScore,
+  library,
   serviceId,
   backend,
   loadingUsers,
@@ -353,12 +355,12 @@ const {
   turnFinderVisible,
   contextFlowRef,
   focusTurn,
-} = useDataExplorerDetailPage();
+} = useDataExplorerDetailPage(selectedService);
 
 const detailBreadcrumbs = computed(() => [
   { label: "数据检索", to: "/data-explorer" },
-  { label: "Service 数据", to: "/data-explorer/services" },
-  { label: pageTitle.value },
+  { label: pageTitle.value, to: `/data-explorer/${capability}` },
+  { label: library?.value?.name || service.value?.name || "详情" },
 ]);
 </script>
 
