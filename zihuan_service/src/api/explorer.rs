@@ -1478,7 +1478,12 @@ struct ServiceImageItem {
 #[handler]
 pub async fn query_service_messages(req: &mut Request, res: &mut Response, _depot: &mut Depot) {
     let service_id = req.param::<String>("service_id").unwrap_or_default();
-    let connection = match resolve_agent_rdb_connection(&service_id).await {
+    let resolved = if let Some(id) = req.param::<String>("library_id") {
+        library_rdb(&id).await
+    } else {
+        resolve_agent_rdb_connection(&service_id).await
+    };
+    let connection = match resolved {
         Ok(connection) => connection,
         Err(error) => return render_bad_request(res, error.to_string()),
     };
@@ -1624,11 +1629,25 @@ pub async fn query_service_memories(req: &mut Request, res: &mut Response, _depo
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     let limit = req.query::<usize>("limit").unwrap_or(20).clamp(1, 50);
-    let (agent, connections) = match load_service_and_connections(&service_id) {
-        Ok(value) => value,
-        Err(error) => return render_bad_request(res, error.to_string()),
-    };
-    let (retrieval_store_id, embedding_id) = zihuan_service::role::retrieval_store_config(&agent);
+    if req.param::<String>("library_id").as_deref() == Some("__local_markdown__") {
+        let result = tokio::task::spawn_blocking(move || {
+            zihuan_core::storage::LocalMemoryStore::in_app_data_dir().list(query.as_deref(), limit)
+        }).await;
+        return match result {
+            Ok(Ok(hits)) => res.render(Json(ServiceMemoryResponse {
+                items: memory_items(hits, "recent", "local_markdown", false),
+                backend: "local_markdown",
+                mutable: false,
+            })),
+            Ok(Err(error)) => render_internal_error(res, error),
+            Err(error) => render_internal_error(res, error),
+        };
+    }
+    let (retrieval_store_id, embedding_id, connections, _owner) =
+        match explorer_store(req, &service_id) {
+            Ok(value) => value,
+            Err(error) => return render_bad_request(res, error.to_string()),
+        };
     let Some(connection_id) = retrieval_store_id else {
         return render_bad_request(res, "Service has no memory store configured".into());
     };
@@ -1638,7 +1657,7 @@ pub async fn query_service_memories(req: &mut Request, res: &mut Response, _depo
             Err(error) => return render_bad_request(res, error.to_string()),
         };
     let backend_name = store.backend().as_str();
-    let model = if query.is_some() {
+    let model = if query.is_some() && (embedding_id.is_some() || !service_id.is_empty()) {
         let Some(model_id) = embedding_id.as_deref() else {
             return render_bad_request(
                 res,
@@ -1707,12 +1726,12 @@ pub async fn query_service_images(req: &mut Request, res: &mut Response, _depot:
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     let limit = req.query::<usize>("limit").unwrap_or(20).clamp(1, 50);
-    let (agent, connections) = match load_service_and_connections(&service_id) {
-        Ok(value) => value,
-        Err(error) => return render_bad_request(res, error.to_string()),
-    };
-    let (retrieval_store_id, embedding_id) = zihuan_service::role::retrieval_store_config(&agent);
-    let object_storage_connection_id = zihuan_service::role::object_storage_connection_id(&agent);
+    let (retrieval_store_id, embedding_id, connections, owner) =
+        match explorer_store(req, &service_id) {
+            Ok(value) => value,
+            Err(error) => return render_bad_request(res, error.to_string()),
+        };
+    let object_storage_connection_id = owner.as_ref().and_then(zihuan_service::role::object_storage_connection_id);
     let object_storage_connection_id = object_storage_connection_id.as_deref();
     let (name_vector, description_vector) = match embedding_vectors(
         embedding_id.as_deref(),
@@ -2186,6 +2205,33 @@ pub async fn serve_media_image(req: &mut Request, res: &mut Response, _depot: &m
     res.headers_mut()
         .insert(salvo::http::header::CONTENT_TYPE, content_type.parse().unwrap());
     res.write_body(bytes).ok();
+}
+
+async fn library_rdb(id: &str) -> zihuan_core::error::Result<RelationalDbConnection> {
+    build_relational_db_connection_for_connection(id, &load_connections()?).await
+}
+
+fn explorer_store(
+    req: &Request,
+    service_id: &str,
+) -> zihuan_core::error::Result<(
+    Option<String>,
+    Option<String>,
+    Vec<zihuan_core::storage::ConnectionConfig>,
+    Option<zihuan_core::role::service_config::RoleServiceConfig>,
+)> {
+    if let Some(id) = req.param::<String>("library_id") {
+        let owner = load_role_services()?.into_iter().find(|agent| {
+            zihuan_service::role::retrieval_store_config(agent).0.as_ref() == Some(&id)
+        });
+        let embedding = owner.as_ref().and_then(|agent| {
+            zihuan_service::role::retrieval_store_config(agent).1
+        });
+        return Ok((Some(id), embedding, load_connections()?, owner));
+    }
+    let (agent, connections) = load_service_and_connections(service_id)?;
+    let (id, embedding) = zihuan_service::role::retrieval_store_config(&agent);
+    Ok((id, embedding, connections, Some(agent)))
 }
 
 fn load_service_and_connections(
