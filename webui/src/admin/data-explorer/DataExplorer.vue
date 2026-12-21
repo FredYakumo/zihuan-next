@@ -7,9 +7,9 @@
         <span class="entry-title">模型统计</span>
         <ChevronRightIcon class="entry-arrow" aria-hidden="true" />
       </RouterLink>
-      <RouterLink class="explorer-entry" to="/data-explorer/services">
-        <span class="entry-icon" aria-hidden="true"><ServerIcon /></span>
-        <span class="entry-title">Service 数据</span>
+      <RouterLink class="explorer-entry" v-for="entry in entries" :key="entry.path" :to="`/data-explorer/${entry.path}`">
+        <span class="entry-icon" aria-hidden="true"><component :is="entry.icon" /></span>
+        <span class="entry-title">{{ entry.title }}</span>
         <ChevronRightIcon class="entry-arrow" aria-hidden="true" />
       </RouterLink>
     </nav>
@@ -18,8 +18,14 @@
 
 <script setup lang="ts">
 import AdminPageHeader from "../components/AdminPageHeader.vue";
-import { ChartBarIcon, ChevronRightIcon, ServerIcon } from "tdesign-icons-vue-next";
+import { ChartBarIcon, ChevronRightIcon, ChatIcon, ServerIcon, ImageIcon, HistoryIcon } from "tdesign-icons-vue-next";
 import { RouterLink } from "vue-router";
+const entries = [
+  { path: "messages", title: "聊天记录", icon: ChatIcon },
+  { path: "memories", title: "记忆", icon: ServerIcon },
+  { path: "images", title: "图片库", icon: ImageIcon },
+  { path: "contexts", title: "上下文", icon: HistoryIcon },
+];
 </script>
 
 <style scoped lang="scss">

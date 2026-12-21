@@ -1479,9 +1479,22 @@ function buildQueryString(params: Record<string, unknown>): string {
   return qs.toString();
 }
 
+export interface LibraryStats {
+  turns?: number;
+  tokens?: number;
+  total: number;
+  latest?: string | null;
+  daily?: Record<string, number>;
+  counts?: number[];
+}
+
 export const explorer = {
+  libraryStats(id: string, kind: string): Promise<LibraryStats> {
+    return request("GET", `/explorer/libraries/${encodeURIComponent(id)}/stats?kind=${kind}`);
+  },
   queryServiceMessages(params: {
     service_id: string;
+    library_id?: string;
     message_id?: string;
     sender_id?: string;
     sender_name?: string;
@@ -1492,30 +1505,32 @@ export const explorer = {
     page?: number;
     page_size?: number;
   }): Promise<MysqlExploreResponse> {
-    const { service_id, ...query } = params;
+    const { service_id, library_id, ...query } = params;
     const qs = buildQueryString(query as Record<string, unknown>);
-    return request("GET", `/explorer/services/${encodeURIComponent(service_id)}/messages?${qs}`);
+    return request("GET", `/explorer/${library_id ? "libraries" : "services"}/${encodeURIComponent(library_id || service_id)}/messages?${qs}`);
   },
 
   queryServiceMemories(params: {
     service_id: string;
+    library_id?: string;
     query?: string;
     limit?: number;
   }): Promise<{ items: ServiceExplorerMemoryRecord[]; backend: "weaviate" | "elasticsearch"; mutable: boolean }> {
-    const { service_id, ...query } = params;
+    const { service_id, library_id, ...query } = params;
     const qs = buildQueryString(query as Record<string, unknown>);
-    return request("GET", `/explorer/services/${encodeURIComponent(service_id)}/memories?${qs}`);
+    return request("GET", `/explorer/${library_id ? "libraries" : "services"}/${encodeURIComponent(library_id || service_id)}/memories?${qs}`);
   },
 
   queryServiceImages(params: {
     service_id: string;
+    library_id?: string;
     name_query?: string;
     description_query?: string;
     limit?: number;
   }): Promise<{ items: ServiceExplorerImageRecord[]; backend: "weaviate" | "elasticsearch" }> {
-    const { service_id, ...query } = params;
+    const { service_id, library_id, ...query } = params;
     const qs = buildQueryString(query as Record<string, unknown>);
-    return request("GET", `/explorer/services/${encodeURIComponent(service_id)}/images?${qs}`);
+    return request("GET", `/explorer/${library_id ? "libraries" : "services"}/${encodeURIComponent(library_id || service_id)}/images?${qs}`);
   },
 
   queryServiceChatUsers(serviceId: string, page = 1, query = ""): Promise<ServiceChatUsersResponse> {

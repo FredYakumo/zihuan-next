@@ -18,10 +18,13 @@ function stringConfig(service: ServiceWithRuntime, key: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export const localMemory = { config_id: "__local_markdown__", name: "本地 Markdown", enabled: true, updated_at: "", kind: { type: "Markdown" } };
+
 function retrievalStoreConnectionId(service: ServiceWithRuntime): string {
   const store = service.role_service_type.retrieval_store as
     | { type?: string; connection_id?: string }
     | undefined;
+  if (store?.type === "local_markdown") return localMemory.config_id;
   return store?.type === "connection" && typeof store.connection_id === "string"
     ? store.connection_id.trim()
     : "";
@@ -35,7 +38,7 @@ export function serviceCapabilities(service: ServiceWithRuntime): ServiceCapabil
   const hasRetrievalStore = Boolean(retrievalStoreConnectionId(service));
   // The single retrieval store serves both agent memory and image semantic search.
   const hasMemories = hasRetrievalStore;
-  const hasImages = type === "qq_chat" && hasRetrievalStore;
+  const hasImages = type === "qq_chat" && hasRetrievalStore && retrievalStoreConnectionId(service) !== localMemory.config_id;
   // The context view reads the running agent's conversation cache; a QQ chat service needs its
   // own relational database configured (same gate as chat records).
   const hasContexts = type === "qq_chat" && Boolean(stringConfig(service, "rdb_id") || stringConfig(service, "mysql_connection_id"));
@@ -43,25 +46,17 @@ export function serviceCapabilities(service: ServiceWithRuntime): ServiceCapabil
     .filter((item): item is ServiceCapability => item !== null);
 }
 
-export function useDataExplorerList() {
-  const services = ref<ServiceWithRuntime[]>([]);
-  const explorerServices = computed(() => services.value.filter((service) => serviceCapabilities(service).length > 0));
-
-  onMounted(async () => {
-    try {
-      services.value = await system.services.list();
-    } catch (error: unknown) {
-      alert((error as Error).message);
-    }
-  });
-
-  return { explorerServices };
+export function sourceId(service: ServiceWithRuntime, capability: ServiceCapability) {
+  if (capability === "contexts") return service.config_id;
+  if (capability === "messages") return stringConfig(service, "rdb_id") || stringConfig(service, "mysql_connection_id") || stringConfig(service, "task_db_connection_id");
+  return retrievalStoreConnectionId(service);
 }
 
-export function useDataExplorerDetail(serviceId: string, capability: ServiceCapability) {
+export function useDataExplorerDetail(serviceId: string, capability: ServiceCapability, libraryId?: string) {
+  const library = ref<import("../../api/client").ConnectionConfig>();
   const service = ref<ServiceWithRuntime | null>(null);
   const loadingService = ref(true);
-  const unavailable = computed(() => !loadingService.value && (!service.value || !serviceCapabilities(service.value).includes(capability)));
+  const unavailable = computed(() => !loadingService.value && (libraryId ? !library.value : !service.value || !serviceCapabilities(service.value).includes(capability)));
 
   const message = ref({
     loading: false,
@@ -89,7 +84,7 @@ export function useDataExplorerDetail(serviceId: string, capability: ServiceCapa
     message.value.loading = true;
     message.value.searched = true;
     try {
-      const response = await explorer.queryServiceMessages({ service_id: serviceId, ...message.value.filters, page: message.value.page, page_size: message.value.pageSize });
+      const response = await explorer.queryServiceMessages({ service_id: serviceId, library_id: libraryId, ...message.value.filters, page: message.value.page, page_size: message.value.pageSize });
       message.value.records = response.records;
       message.value.total = response.total;
     } catch (error: unknown) {
@@ -109,7 +104,7 @@ export function useDataExplorerDetail(serviceId: string, capability: ServiceCapa
     memory.value.loading = true;
     memory.value.searched = true;
     try {
-      const response = await explorer.queryServiceMemories({ service_id: serviceId, query: memory.value.query.trim() || undefined, limit: memory.value.limit });
+      const response = await explorer.queryServiceMemories({ service_id: serviceId, library_id: libraryId ?? (service.value && retrievalStoreConnectionId(service.value) === localMemory.config_id ? localMemory.config_id : undefined), query: memory.value.query.trim() || undefined, limit: memory.value.limit });
       memory.value.items = response.items;
       memory.value.mutable = response.mutable;
     } catch (error: unknown) {
@@ -124,7 +119,7 @@ export function useDataExplorerDetail(serviceId: string, capability: ServiceCapa
     image.value.loading = true;
     image.value.searched = true;
     try {
-      const response = await explorer.queryServiceImages({ service_id: serviceId, name_query: image.value.nameQuery.trim() || undefined, description_query: image.value.descriptionQuery.trim() || undefined, limit: image.value.limit });
+      const response = await explorer.queryServiceImages({ service_id: serviceId, library_id: libraryId, name_query: image.value.nameQuery.trim() || undefined, description_query: image.value.descriptionQuery.trim() || undefined, limit: image.value.limit });
       image.value.items = response.items;
     } catch (error: unknown) {
       alert((error as Error).message);
@@ -243,7 +238,9 @@ export function useDataExplorerDetail(serviceId: string, capability: ServiceCapa
 
   onMounted(async () => {
     try {
-      service.value = (await system.services.list()).find((item) => item.config_id === serviceId) ?? null;
+      if (libraryId === localMemory.config_id) library.value = localMemory;
+      else if (libraryId) library.value = (await system.connections.list()).find(item => item.config_id === libraryId);
+      else service.value = (await system.services.list()).find((item) => item.config_id === serviceId) ?? null;
       if (!unavailable.value) {
         if (capability === "messages") await searchMessages();
         if (capability === "memories") await searchMemories();
@@ -256,5 +253,5 @@ export function useDataExplorerDetail(serviceId: string, capability: ServiceCapa
     }
   });
 
-  return { service, loadingService, unavailable, message, messageTotalPages, searchMessages, changeMessagePage, memory, memoryDialog, searchMemories, image, searchImages, mutateMemory, submitMemoryDialog };
+  return { library, service, loadingService, unavailable, message, messageTotalPages, searchMessages, changeMessagePage, memory, memoryDialog, searchMemories, image, searchImages, mutateMemory, submitMemoryDialog };
 }

@@ -277,17 +277,6 @@ impl LLMMessageSessionCacheRef {
         Some(sender_id.to_string())
     }
 
-    /// Read and delete an auxiliary string value from the Redis backing this cache.
-    ///
-    /// Used to migrate data out of a legacy key exactly once; returns `None` when the cache is
-    /// memory-only or the key is absent.
-    pub async fn redis_take_string(&self, key: &str) -> Option<String> {
-        if self.redis.cached_redis_url.lock().await.is_none() {
-            return None;
-        }
-        redis::take_value(&self.redis, key).await.ok().flatten()
-    }
-
     pub async fn clear_messages(&self, sender_id: &str) -> Result<bool> {
         let _write = self.context_write_lock.lock().await;
         let database = self.context_database.read().unwrap().clone();

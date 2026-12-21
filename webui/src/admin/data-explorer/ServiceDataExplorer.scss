@@ -1,20 +1,31 @@
-.data-explorer-page {
-    display: grid;
-    gap: 12px;
+.library-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.metrics { display: grid; gap: 14px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.metrics > div, .panel, aside {
+    background: var(--admin-bg-panel);
+    border: 1px solid var(--admin-border);
+    border-radius: 10px;
+    padding: 18px;
 }
-
-.service-id {
-    margin-top: 4px;
-    font-size: 12px;
-    color: var(--td-text-color-placeholder);
+.metrics > div, small, th { color: var(--td-text-color-secondary); }
+.metrics strong { display: block; font-size: 24px; margin-top: 8px; color: var(--admin-ink); }
+.toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.toolbar strong { margin-right: auto; }
+.toolbar :deep(.t-input__wrap), .toolbar :deep(.t-select__wrap) { max-width: 230px; }
+.scroll { overflow-x: auto; margin-top: 14px; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+td, th { padding: 13px 10px; border-bottom: 1px solid var(--admin-border); white-space: nowrap; }
+td:nth-child(3) { white-space: normal; }
+td :deep(.t-tag) { margin: 2px; }
+small { display: block; margin-top: 5px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.split { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 14px; align-items: start; }
+.detail { min-width: 0; overflow: auto; }
+aside button {
+    width: 100%; padding: 12px; border: none; border-radius: 6px; background: transparent;
+    margin-top: 8px; color: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+    &:hover, &.chosen { background: var(--td-brand-color-light); color: var(--admin-accent); }
 }
-
-.action-button+.action-button {
-    margin-left: 8px;
-}
-
-.empty-state {
-    padding: 48px 16px;
-    text-align: center;
-    color: var(--td-text-color-placeholder);
+@media (max-width: 900px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .split { grid-template-columns: minmax(0, 1fr); }
+    aside { max-height: 220px; overflow: auto; }
 }
