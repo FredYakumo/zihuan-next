@@ -18,6 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  ZIHUAN_ALLOW_MISSING_NEXT: "1"
 
 jobs:
   test:

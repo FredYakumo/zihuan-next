@@ -1632,7 +1632,8 @@ pub async fn query_service_memories(req: &mut Request, res: &mut Response, _depo
     if req.param::<String>("library_id").as_deref() == Some("__local_markdown__") {
         let result = tokio::task::spawn_blocking(move || {
             zihuan_core::storage::LocalMemoryStore::in_app_data_dir().list(query.as_deref(), limit)
-        }).await;
+        })
+        .await;
         return match result {
             Ok(Ok(hits)) => res.render(Json(ServiceMemoryResponse {
                 items: memory_items(hits, "recent", "local_markdown", false),
@@ -1731,7 +1732,8 @@ pub async fn query_service_images(req: &mut Request, res: &mut Response, _depot:
             Ok(value) => value,
             Err(error) => return render_bad_request(res, error.to_string()),
         };
-    let object_storage_connection_id = owner.as_ref().and_then(zihuan_service::role::object_storage_connection_id);
+    let object_storage_connection_id =
+        owner.as_ref().and_then(zihuan_service::role::object_storage_connection_id);
     let object_storage_connection_id = object_storage_connection_id.as_deref();
     let (name_vector, description_vector) = match embedding_vectors(
         embedding_id.as_deref(),
@@ -2224,9 +2226,9 @@ fn explorer_store(
         let owner = load_role_services()?.into_iter().find(|agent| {
             zihuan_service::role::retrieval_store_config(agent).0.as_ref() == Some(&id)
         });
-        let embedding = owner.as_ref().and_then(|agent| {
-            zihuan_service::role::retrieval_store_config(agent).1
-        });
+        let embedding = owner
+            .as_ref()
+            .and_then(|agent| zihuan_service::role::retrieval_store_config(agent).1);
         return Ok((Some(id), embedding, load_connections()?, owner));
     }
     let (agent, connections) = load_service_and_connections(service_id)?;
@@ -2248,7 +2250,9 @@ pub async fn library_stats(req: &mut Request, res: &mut Response, _depot: &mut D
             }
         }
         "images" | "memories" => {
-            match tokio::task::spawn_blocking(move || retrieval_statistics(&id, kind == "images")).await {
+            match tokio::task::spawn_blocking(move || retrieval_statistics(&id, kind == "images"))
+                .await
+            {
                 Ok(result) => result,
                 Err(error) => return render_internal_error(res, error),
             }
@@ -2276,7 +2280,8 @@ fn local_memory_statistics() -> zihuan_core::error::Result<Value> {
 
 async fn context_statistics(id: &str) -> zihuan_core::error::Result<Value> {
     let connection = resolve_agent_rdb_connection(id).await?;
-    let (users, total) = zihuan_core::storage::context_store::sessions(&connection, id, 0, 1, None).await?;
+    let (users, total) =
+        zihuan_core::storage::context_store::sessions(&connection, id, 0, 1, None).await?;
     let latest = users.first().and_then(|user| user.last_time.as_deref());
     let since = (chrono::Utc::now().date_naive() - chrono::Duration::days(89)).to_string();
     macro_rules! fetch_turns {
@@ -2327,7 +2332,9 @@ async fn message_statistics(id: &str) -> zihuan_core::error::Result<Value> {
         }};
     }
     match connection {
-        RelationalDbConnection::MySql(config) => fetch_stats!(config, "DATE_FORMAT(send_time, '%Y-%m-%d')"),
+        RelationalDbConnection::MySql(config) => {
+            fetch_stats!(config, "DATE_FORMAT(send_time, '%Y-%m-%d')")
+        }
         RelationalDbConnection::Sqlite(config) => fetch_stats!(config, "substr(send_time, 1, 10)"),
     }
 }
@@ -2338,7 +2345,11 @@ fn retrieval_statistics(id: &str, images: bool) -> zihuan_core::error::Result<Va
     let schemas = if images {
         vec![RetrievalSchema::ImageSemantic]
     } else {
-        vec![RetrievalSchema::PersonMemory, RetrievalSchema::ConceptMemory, RetrievalSchema::BehavioralMemory]
+        vec![
+            RetrievalSchema::PersonMemory,
+            RetrievalSchema::ConceptMemory,
+            RetrievalSchema::BehavioralMemory,
+        ]
     };
     let mut counts = Vec::new();
     let mut latest = None;
@@ -2346,8 +2357,10 @@ fn retrieval_statistics(id: &str, images: bool) -> zihuan_core::error::Result<Va
         let (count, timestamp) = match store.backend() {
             RetrievalBackend::Elasticsearch => {
                 let data = store.elasticsearch(schema)?.explorer_statistics()?;
-                (data["hits"]["total"]["value"].as_u64(),
-                 data["aggregations"]["latest"]["value_as_string"].as_str().map(String::from))
+                (
+                    data["hits"]["total"]["value"].as_u64(),
+                    data["aggregations"]["latest"]["value_as_string"].as_str().map(String::from),
+                )
             }
             RetrievalBackend::Weaviate => {
                 let reference = store.weaviate(schema)?;
@@ -2362,14 +2375,18 @@ fn retrieval_statistics(id: &str, images: bool) -> zihuan_core::error::Result<Va
                 ))?;
                 let row = &data["data"]["Get"][class.as_str()][0];
                 let timestamp = if images {
-                    row["_additional"]["lastUpdateTimeUnix"].as_str()
+                    row["_additional"]["lastUpdateTimeUnix"]
+                        .as_str()
                         .and_then(|value| value.parse().ok())
                         .and_then(chrono::DateTime::from_timestamp_millis)
                         .map(|time| time.to_rfc3339())
                 } else {
                     row["updated_at"].as_str().map(String::from)
                 };
-                (data["data"]["Aggregate"][class.as_str()][0]["meta"]["count"].as_u64(), timestamp)
+                (
+                    data["data"]["Aggregate"][class.as_str()][0]["meta"]["count"].as_u64(),
+                    timestamp,
+                )
             }
         };
         counts.push(count.ok_or_else(|| zihuan_core::string_error!("Missing aggregate count"))?);
