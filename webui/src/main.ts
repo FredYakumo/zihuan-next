@@ -25,7 +25,10 @@ import Commands from "./admin/commands/Commands.vue";
 import Permissions from "./admin/permissions/Permissions.vue";
 import Chat from "./admin/chat/Chat.vue";
 import DataExplorer from "./admin/data-explorer/DataExplorer.vue";
-import ServiceDataExplorer from "./admin/data-explorer/ServiceDataExplorer.vue";
+import MessagesExplorer from "./admin/data-explorer/messages/MessagesExplorer.vue";
+import MemoriesExplorer from "./admin/data-explorer/memories/MemoriesExplorer.vue";
+import ImagesExplorer from "./admin/data-explorer/images/ImagesExplorer.vue";
+import ContextsExplorer from "./admin/data-explorer/contexts/ContextsExplorer.vue";
 import ModelStatistics from "./admin/data-explorer/ModelStatistics.vue";
 import DataExplorerDetail from "./admin/data-explorer/DataExplorerDetail.vue";
 import ModelUsageDetail from "./admin/data-explorer/ModelUsageDetail.vue";
@@ -88,7 +91,10 @@ async function main() {
       { path: "/data-explorer", component: DataExplorer },
       { path: "/data-explorer/models", component: ModelStatistics },
       { path: "/data-explorer/services", redirect: "/data-explorer/messages" },
-      { path: "/data-explorer/:capability(messages|memories|images|contexts)", component: ServiceDataExplorer },
+      { path: "/data-explorer/:capability(messages)", component: MessagesExplorer },
+      { path: "/data-explorer/:capability(memories)", component: MemoriesExplorer },
+      { path: "/data-explorer/:capability(images)", component: ImagesExplorer },
+      { path: "/data-explorer/:capability(contexts)", component: ContextsExplorer },
       { path: "/data-explorer/:capability(messages|memories|images)/library/:libraryId", component: DataExplorerDetail },
       { path: "/data-explorer/models/:modelId", component: ModelUsageDetail },
       { path: "/data-explorer/:serviceId/:capability(messages|memories|images|contexts)", component: DataExplorerDetail },
