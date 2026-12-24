@@ -3,7 +3,7 @@
   <t-button variant="text" :disabled="!row.enabled || busy" @click="choosing = true">导入</t-button>
   <input ref="picker" type="file" hidden multiple @change="selectFiles" />
   <input ref="folder" type="file" hidden webkitdirectory multiple @change="selectFiles" />
-  <t-dialog v-model:visible="choosing" header="导入项目备份" :footer="false">
+  <t-dialog v-model:visible="choosing" attach="body" placement="center" header="导入项目备份" :footer="false">
     <p>选择一个 ZIP、同一备份的全部分卷，或包含一组分卷的文件夹。</p>
     <t-space>
       <t-button @click="picker?.click()">选择文件</t-button>
@@ -12,6 +12,8 @@
   </t-dialog>
   <t-dialog
     v-model:visible="confirming"
+    attach="body"
+    placement="center"
     header="确认覆盖项目数据"
     theme="warning"
     confirm-btn="覆盖并导入"
@@ -22,6 +24,8 @@
   </t-dialog>
   <t-dialog
     :visible="busy"
+    attach="body"
+    placement="center"
     :header="`${action} · ${row.name}`"
     :footer="false"
     :close-btn="false"
