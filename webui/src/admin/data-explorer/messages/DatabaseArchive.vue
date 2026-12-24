@@ -179,11 +179,13 @@ async function transfer(file?: File, count = 0) {
                 "GET", `${path}/progress`,
             );
             if (controller.signal.aborted) return;
-            if (data && "uploaded" in data) {
+            if (data && "uploaded" in data && file) {
                 if (split) {
                     volumeLabel.value = `正在上传第 ${Math.ceil(data.uploaded / volumeSize)} / ${count} 卷`;
-                    percent.value = Math.floor(data.uploaded / file.size * 20);
+                } else {
+                    status.value = "正在上传备份…";
                 }
+                percent.value = Math.min(20, Math.floor(data.uploaded / file.size * 20));
             } else if (data) {
                 if (split) {
                     const current = Math.min(count, Math.max(1, Math.ceil((data.offset ?? 0) / volumeSize)));
@@ -195,7 +197,7 @@ async function transfer(file?: File, count = 0) {
         } catch {
             if (!controller.signal.aborted) status.value = "正在重新获取进度…";
         }
-        if (!controller.signal.aborted) window.setTimeout(poll, 400);
+        if (!controller.signal.aborted) window.setTimeout(poll, 150);
     }
     try {
         void poll();

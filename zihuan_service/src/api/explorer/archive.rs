@@ -102,19 +102,15 @@ async fn transfer(id: String, input: Option<&mut Request>) -> ArchiveResult<std:
         while let Some(frame) = body.try_next().await? {
             if let Ok(chunk) = frame.into_data() {
                 upload.write_all(&chunk).await?;
-                if split {
-                    let previous = uploaded;
-                    uploaded += chunk.len() as u64;
-                    if uploaded >> 20 != previous >> 20 {
-                        ACTIVE
-                            .lock()
-                            .unwrap()
-                            .insert(job.0.clone(), json!({ "uploaded": uploaded }));
-                    }
+                let previous = uploaded;
+                uploaded += chunk.len() as u64;
+                if uploaded >> 18 != previous >> 18 {
+                    ACTIVE.lock().unwrap().insert(job.0.clone(), json!({ "uploaded": uploaded }));
                 }
             }
         }
         upload.flush().await?;
+        ACTIVE.lock().unwrap().insert(job.0.clone(), json!({ "uploaded": uploaded }));
         temp = upload.into_std().await;
         temp.rewind()?;
         if split {
@@ -197,7 +193,7 @@ async fn transfer(id: String, input: Option<&mut Request>) -> ArchiveResult<std:
                             };
                         }
                         query.execute(&mut *tx).await?;
-                        if row % 100 == 0 {
+                        if row % 16 == 0 || row + 1 == total {
                             job.report(
                                 name,
                                 index,
@@ -267,7 +263,7 @@ async fn transfer(id: String, input: Option<&mut Request>) -> ArchiveResult<std:
                         let line = serde_json::to_string(&values)?;
                         writeln!(zip, "{line}")?;
                         done += 1;
-                        if done % 100 == 0 {
+                        if done % 16 == 0 || done == total {
                             job.report(name, index, tables.len(), done, total, None);
                         }
                     }
