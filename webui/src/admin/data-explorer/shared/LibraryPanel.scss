@@ -1,0 +1,61 @@
+.panel {
+    background: var(--admin-bg-panel);
+    border: 1px solid var(--admin-border);
+    border-radius: 10px;
+    padding: 18px;
+}
+
+.toolbar {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.toolbar strong {
+    margin-right: auto;
+}
+
+.toolbar :deep(.t-input__wrap),
+.toolbar :deep(.t-select__wrap) {
+    max-width: 230px;
+}
+
+.scroll {
+    overflow-x: auto;
+    margin-top: 14px;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+}
+
+td,
+th {
+    padding: 13px 10px;
+    border-bottom: 1px solid var(--admin-border);
+    white-space: nowrap;
+}
+
+td:nth-child(3) {
+    white-space: normal;
+}
+
+td :deep(.t-tag) {
+    margin: 2px;
+}
+
+small {
+    display: block;
+    margin-top: 5px;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+small,
+th {
+    color: var(--td-text-color-secondary);
+}

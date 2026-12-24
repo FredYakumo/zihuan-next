@@ -1,0 +1,54 @@
+.split {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+}
+
+aside {
+    background: var(--admin-bg-panel);
+    border: 1px solid var(--admin-border);
+    border-radius: 10px;
+    padding: 18px;
+}
+
+aside button {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    margin-top: 8px;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+aside button:hover,
+aside button.chosen {
+    background: var(--td-brand-color-light);
+    color: var(--admin-accent);
+}
+
+aside small {
+    display: block;
+    margin-top: 5px;
+    color: var(--td-text-color-secondary);
+}
+
+.detail {
+    min-width: 0;
+    overflow: auto;
+}
+
+@media (max-width: 900px) {
+    .split {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    aside {
+        max-height: 220px;
+        overflow: auto;
+    }
+}
