@@ -109,11 +109,11 @@ else
             ;;
         cuda)
             echo "zihuan-next: building CUDA binary"
-            cargo build --release -p zihuan_service --bin zihuan_next --features candle-cuda
+            cargo build --release -p zihuan_service --bin zihuan_next --features cuda
             ;;
         metal)
             echo "zihuan-next: building Metal binary"
-            cargo build --release -p zihuan_service --bin zihuan_next --features candle-metal
+            cargo build --release -p zihuan_service --bin zihuan_next --features metal
             ;;
     esac
 

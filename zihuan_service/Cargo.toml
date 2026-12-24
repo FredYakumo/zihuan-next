@@ -5,8 +5,8 @@ edition = "2021"
 
 [features]
 default = []
-candle-cuda = ["zihuan_core/candle-cuda"]
-candle-metal = ["zihuan_core/candle-metal"]
+cuda = ["zihuan_core/cuda"]
+metal = ["zihuan_core/metal"]
 
 [[bin]]
 name = "zihuan_next"

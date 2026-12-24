@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 const variant = process.env.ZIHUAN_VARIANT ?? "cpu";
 const features = {
   cpu: null,
-  cuda: "candle-cuda",
-  metal: "candle-metal",
+  cuda: "cuda",
+  metal: "metal",
 };
 
 if (!(variant in features)) {
