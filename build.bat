@@ -21,7 +21,7 @@ set "VARIANT=%~1"
 if not defined VARIANT (
     echo zihuan-next: select build variant
     echo   [1] CPU
-    echo   [2] CUDA ^(candle-cuda, requires CUDA toolkit + MSVC^)
+    echo   [2] CUDA ^(requires CUDA toolkit + MSVC^)
     set /p CHOICE=Enter choice [1]:
     if "!CHOICE!"=="2" (set "VARIANT=cuda") else (set "VARIANT=cpu")
 )
@@ -85,7 +85,7 @@ if "%SKIP_BUILD%"=="1" (
     if "%VARIANT%"=="cuda" (
         call :detect_cl || exit /b 1
         echo zihuan-next: building CUDA binary
-        cargo build -p zihuan_service --bin zihuan_next --features candle-cuda --release || goto :fail
+        cargo build -p zihuan_service --bin zihuan_next --features cuda --release || goto :fail
     ) else (
         echo zihuan-next: building CPU binary
         cargo build --release -p zihuan_service --bin zihuan_next || goto :fail

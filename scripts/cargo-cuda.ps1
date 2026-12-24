@@ -72,7 +72,7 @@ function Ensure-CandleCudaFeature {
     param([switch]$Release, [string[]]$Args)
 
     if (-not $Args -or $Args.Count -eq 0) {
-        $base = @('build', '-p', 'zihuan_service', '--bin', 'zihuan_next', '--features', 'candle-cuda')
+        $base = @('build', '-p', 'zihuan_service', '--bin', 'zihuan_next', '--features', 'cuda')
         if ($Release) { $base += '--release' }
         return $base
     }
@@ -92,14 +92,14 @@ function Ensure-CandleCudaFeature {
             $result.Add($arg)
             if ($i + 1 -lt $Args.Count) {
                 $featureValue = $Args[$i + 1]
-                if ($featureValue -notmatch '(^|,)candle-cuda($|,)') {
-                    $featureValue = "$featureValue,candle-cuda"
+                if ($featureValue -notmatch '(^|,)cuda($|,)') {
+                    $featureValue = "$featureValue,cuda"
                 }
                 $result.Add($featureValue)
                 $i++
             }
             else {
-                $result.Add('candle-cuda')
+                    $result.Add('cuda')
             }
             continue
         }
@@ -107,8 +107,8 @@ function Ensure-CandleCudaFeature {
         if ($arg.StartsWith('--features=')) {
             $hasFeatureFlag = $true
             $featureValue = $arg.Substring(11)
-            if ($featureValue -notmatch '(^|,)candle-cuda($|,)') {
-                $featureValue = "$featureValue,candle-cuda"
+            if ($featureValue -notmatch '(^|,)cuda($|,)') {
+                $featureValue = "$featureValue,cuda"
             }
             $result.Add("--features=$featureValue")
             continue
@@ -119,7 +119,7 @@ function Ensure-CandleCudaFeature {
 
     if (-not $hasFeatureFlag) {
         $result.Add('--features')
-        $result.Add('candle-cuda')
+        $result.Add('cuda')
     }
 
     if ($Release -and $result -notcontains '--release') {

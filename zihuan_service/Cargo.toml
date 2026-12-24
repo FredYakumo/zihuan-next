@@ -5,8 +5,8 @@ edition = "2021"
 
 [features]
 default = []
-candle-cuda = ["zihuan_core/candle-cuda"]
-candle-metal = ["zihuan_core/candle-metal"]
+cuda = ["zihuan_core/cuda"]
+metal = ["zihuan_core/metal"]
 
 [[bin]]
 name = "zihuan_next"
@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
+tempfile = "3"
+tokio-util = { version = "0.7", features = ["io"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"

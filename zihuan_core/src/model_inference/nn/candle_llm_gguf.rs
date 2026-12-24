@@ -294,12 +294,12 @@ fn extract_eos_token_ids(content: &gguf_file::Content) -> Vec<u32> {
 }
 
 fn select_preferred_device(_model_name: &str) -> Device {
-    #[cfg(feature = "candle-cuda")]
+    #[cfg(feature = "cuda")]
     if let Ok(device) = Device::new_cuda(0) {
         return device;
     }
 
-    #[cfg(feature = "candle-metal")]
+    #[cfg(feature = "metal")]
     if let Ok(device) = Device::new_metal(0) {
         return device;
     }

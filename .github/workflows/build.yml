@@ -73,22 +73,22 @@ jobs:
             binary_extension: ''
             package_extension: .zip
             build_command: cargo build --release -p zihuan_service --bin zihuan_next
-          - name: Windows-x86_64-candle-cuda-12.6
+          - name: Windows-x86_64-cuda-12.6
             runner: windows-2022
-            artifact_name: Windows-x86_64-candle-cuda-12.6
+            artifact_name: Windows-x86_64-cuda-12.6
             binary_extension: .exe
             package_extension: .zip
             cuda: true
             windows_cuda: true
             cuda_compute_cap: 75
-          - name: Linux-x86_64-candle-cuda-12.6
+          - name: Linux-x86_64-cuda-12.6
             runner: ubuntu-22.04
-            artifact_name: Linux-x86_64-candle-cuda-12.6
+            artifact_name: Linux-x86_64-cuda-12.6
             binary_extension: ''
             package_extension: .tar.xz
             cuda: true
             cuda_compute_cap: 75
-            build_command: cargo build --release -p zihuan_service --bin zihuan_next --features candle-cuda
+            build_command: cargo build --release -p zihuan_service --bin zihuan_next --features cuda
 
     steps:
       - name: Check out repository
@@ -215,8 +215,8 @@ jobs:
           cp artifacts/Windows-x86_64-cpu/zihuan_next-${{ github.ref_name }}-Windows-x86_64-cpu.zip release/
           cp artifacts/Linux-x86_64-cpu/zihuan_next-${{ github.ref_name }}-Linux-x86_64-cpu.tar.xz release/
           cp artifacts/macOS-Apple-cpu/zihuan_next-${{ github.ref_name }}-macOS-Apple-cpu.zip release/
-          cp artifacts/Windows-x86_64-candle-cuda-12.6/zihuan_next-${{ github.ref_name }}-Windows-x86_64-candle-cuda-12.6.zip release/
-          cp artifacts/Linux-x86_64-candle-cuda-12.6/zihuan_next-${{ github.ref_name }}-Linux-x86_64-candle-cuda-12.6.tar.xz release/
+          cp artifacts/Windows-x86_64-cuda-12.6/zihuan_next-${{ github.ref_name }}-Windows-x86_64-cuda-12.6.zip release/
+          cp artifacts/Linux-x86_64-cuda-12.6/zihuan_next-${{ github.ref_name }}-Linux-x86_64-cuda-12.6.tar.xz release/
 
       - name: Publish release
         uses: softprops/action-gh-release@v2

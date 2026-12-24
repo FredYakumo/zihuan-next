@@ -1,3 +1,4 @@
+pub mod archive;
 use log::warn;
 use redis::AsyncCommands;
 use salvo::prelude::*;

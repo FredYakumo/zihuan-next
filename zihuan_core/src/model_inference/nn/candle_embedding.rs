@@ -335,7 +335,7 @@ fn display_path(path: &Path) -> String {
 }
 
 fn select_preferred_device(model_name: &str) -> Device {
-    #[cfg(feature = "candle-cuda")]
+    #[cfg(feature = "cuda")]
     {
         match Device::new_cuda(0) {
             Ok(device) => {
@@ -352,7 +352,7 @@ fn select_preferred_device(model_name: &str) -> Device {
         }
     }
 
-    #[cfg(all(feature = "candle-metal", target_os = "macos"))]
+    #[cfg(all(feature = "metal", target_os = "macos"))]
     {
         match Device::new_metal(0) {
             Ok(device) => {

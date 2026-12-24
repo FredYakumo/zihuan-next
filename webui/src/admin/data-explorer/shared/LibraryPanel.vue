@@ -64,6 +64,11 @@
               >
                 {{ row.failed ? "重试" : "刷新" }}
               </t-button>
+              <DatabaseArchive
+                v-if="props.capability === 'messages'"
+                :row="row"
+                @imported="refreshRow(row)"
+              />
             </td>
           </tr>
         </tbody>
@@ -74,6 +79,7 @@
 </template>
 
 <script setup lang="ts">
+import DatabaseArchive from "../messages/DatabaseArchive.vue";
 import {
   useLibraryPanel,
   type LibraryPanelEmit,

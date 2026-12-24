@@ -37,7 +37,7 @@ function Assert-Command {
 if (-not $Variant) {
     Write-Host 'zihuan-next: select build variant'
     Write-Host '  1) CPU'
-    Write-Host '  2) CUDA (candle-cuda, requires CUDA toolkit + MSVC)'
+    Write-Host '  2) CUDA (requires CUDA toolkit + MSVC)'
     $choice = Read-Host 'Enter choice [1]'
     if ($choice -eq '2') { $Variant = 'cuda' } else { $Variant = 'cpu' }
 }
