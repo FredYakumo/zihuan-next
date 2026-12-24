@@ -3,6 +3,13 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.22.0",
+  "scripts": {
+    "dev": "pnpm --dir webui dev",
+    "build": "pnpm --dir webui build",
+    "start": "pnpm run build && cargo run -p zihuan_service --bin zihuan_next",
+    "dist": "pnpm run build && cargo build --release -p zihuan_service -p zihuan_composer -p zihuan_composer_gui",
+    "pack": "node scripts/pack.mjs"
+  },
   "imports": {
     "#zihuan-sdk": "./dynamic_script_engine/zihuan_sdk.mjs"
   }
