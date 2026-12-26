@@ -5,8 +5,10 @@ pub mod utils {
     pub mod json_utils;
     pub mod memory_fingerprint;
     pub mod panic_payload;
+    pub mod path_utils;
     pub mod string_utils;
     pub mod time_unit;
+    pub mod time_utils;
 }
 pub mod agent;
 pub mod algorithm;

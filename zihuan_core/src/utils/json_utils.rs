@@ -20,3 +20,19 @@ pub fn required_string_argument(arguments: &Value, name: &str) -> Result<String>
     optional_string_argument(arguments, name)
         .ok_or_else(|| Error::ValidationError(format!("{name} is required")))
 }
+
+pub fn optional_bool_argument(arguments: &Value, name: &str) -> Option<bool> {
+    arguments.get(name).and_then(Value::as_bool)
+}
+
+pub fn optional_string_list_argument(arguments: &Value, name: &str) -> Option<Vec<String>> {
+    let values = arguments.get(name)?.as_array()?;
+    let items = values
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+        .collect::<Vec<_>>();
+    Some(items)
+}
