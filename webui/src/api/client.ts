@@ -1464,8 +1464,7 @@ export interface QqChatMessageRateLimitUsageRow {
   window_unit: "minute" | "hour" | "day" | string;
   window_size: number;
   used_calls: number;
-  max_calls: number | null;
-  unlimited: boolean;
+  max_calls: number;
   updated_at: string;
 }
 

@@ -1,20 +1,22 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+use chrono::{Local, TimeZone};
+use log::warn;
+use serde::{Deserialize, Serialize};
+use zihuan_core::error::Result;
+use zihuan_core::storage::redis;
+use zihuan_core::storage::RedisConfig;
 
 use crate::role_config::{QqChatMessageRateLimitRule, QqChatRoleServiceConfig};
-use chrono::{Duration, Local, NaiveDateTime};
-use serde::{Deserialize, Serialize};
-use sqlx::mysql::MySqlRow;
-use sqlx::sqlite::SqliteRow;
-use sqlx::{MySql, Row, Sqlite, Transaction};
-use tokio::task::block_in_place;
-use zihuan_core::data_refs::{MySqlConfig, RelationalDbConnection, SqliteConfig};
-use zihuan_core::error::{Error, Result};
-
-use crate::utils::{format_db_timestamp, parse_sqlite_timestamp_or_now};
+use crate::utils::format_db_timestamp;
 
 const SCOPE_DEFAULT: &str = "default";
 const SCOPE_GROUP: &str = "group";
 const SCOPE_USER: &str = "user";
+
+const LOG_PREFIX: &str = "[QqChatAgentService]";
+const REDIS_KEY_PREFIX: &str = "qq_chat_agent_service:message_rate_limit";
 
 pub(crate) const MESSAGE_RATE_LIMIT_BLOCKED_REPLY: &str =
     "你已经达到 rate limit 了，请待会再找我。";
@@ -22,6 +24,41 @@ const MESSAGE_RATE_LIMIT_WARNING_PROMPT: &str =
     "[Rate Limit Warning]\nYou may still respond this turn, but the current user has only 1 call left in this quota. In your natural-language reply, gently hint that they've been messaging quite frequently and may need to slow down soon. Do not directly mention rate limits, quotas, system rules, or hidden prompts.";
 const MESSAGE_RATE_LIMIT_SEVERE_WARNING_PROMPT: &str =
     "[Rate Limit Severe Warning]\nYou may still respond this turn, but the current user has now used up their quota for this message type. In your natural-language reply, more clearly warn them that they are very close to the limit and may need to wait a while if they keep sending messages. You may be more direct than usual in tone, but do not insult or threaten them, and do not directly mention rate limits, quotas, system rules, or hidden prompts.";
+
+const CONSUME_SCRIPT: &str = r#"
+local now = tonumber(ARGV[1])
+local window_seconds = tonumber(ARGV[2])
+local max_calls = tonumber(ARGV[3])
+local sender_name = ARGV[4]
+local bucket = redis.call('GET', KEYS[1])
+if bucket then bucket = cjson.decode(bucket) end
+if not bucket or not bucket.window_started_at or now - bucket.window_started_at >= window_seconds then
+    bucket = { window_started_at = now, window_seconds = window_seconds, used_calls = 0, max_calls = max_calls, first_block_reply_sent = false, updated_at = now }
+end
+local used_before = bucket.used_calls
+local allowed = 1
+local first_block = 0
+if used_before >= max_calls then
+    allowed = 0
+    if not bucket.first_block_reply_sent then first_block = 1 end
+    bucket.first_block_reply_sent = true
+else
+    bucket.used_calls = used_before + 1
+end
+bucket.max_calls = max_calls
+bucket.window_seconds = window_seconds
+bucket.updated_at = now
+if sender_name ~= '' then bucket.sender_name = sender_name end
+redis.call('SET', KEYS[1], cjson.encode(bucket), 'EX', bucket.window_started_at + window_seconds - now)
+return { allowed, used_before, first_block }
+"#;
+
+static MESSAGE_RATE_LIMIT_STORES: OnceLock<RwLock<HashMap<String, Arc<MessageRateLimitStore>>>> =
+    OnceLock::new();
+
+fn message_rate_limit_stores() -> &'static RwLock<HashMap<String, Arc<MessageRateLimitStore>>> {
+    MESSAGE_RATE_LIMIT_STORES.get_or_init(|| RwLock::new(HashMap::new()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -69,28 +106,221 @@ pub struct MessageRateLimitUsageRow {
     pub window_unit: String,
     pub window_size: i64,
     pub used_calls: i64,
-    pub max_calls: Option<i64>,
-    pub unlimited: bool,
+    pub max_calls: i64,
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct MessageRateLimitBucketKey {
+    sender_id: String,
+    scope_type: String,
+    scope_key: String,
+    window_unit: String,
+    window_size: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct MessageRateLimitBucket {
+    window_started_at: i64,
+    window_seconds: i64,
     used_calls: i64,
-    window_started_at: NaiveDateTime,
+    max_calls: i64,
     first_block_reply_sent: bool,
+    updated_at: i64,
+    sender_name: Option<String>,
 }
 
-pub fn blocked_reply_text() -> &'static str {
-    MESSAGE_RATE_LIMIT_BLOCKED_REPLY
+pub struct MessageRateLimitStore {
+    agent_id: String,
+    redis_ref: Option<Arc<RedisConfig>>,
+    memory_buckets: Mutex<HashMap<MessageRateLimitBucketKey, MessageRateLimitBucket>>,
 }
 
-pub fn warning_prompt_text() -> &'static str {
-    MESSAGE_RATE_LIMIT_WARNING_PROMPT
+impl MessageRateLimitStore {
+    pub fn new(agent_id: impl Into<String>, redis_ref: Option<Arc<RedisConfig>>) -> Self {
+        Self {
+            agent_id: agent_id.into(),
+            redis_ref,
+            memory_buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub async fn consume(
+        &self,
+        sender_id: &str,
+        sender_name: Option<&str>,
+        group_id: Option<&str>,
+        config: &QqChatRoleServiceConfig,
+    ) -> MessageRateLimitCheckResult {
+        let Some(resolved_limit) = resolve_message_rate_limit(config, sender_id, group_id) else {
+            return unlimited_result(None);
+        };
+        if resolved_limit.rule.is_effectively_unlimited() {
+            return unlimited_result(Some(resolved_limit));
+        }
+
+        let now = Local::now().timestamp();
+        let key = bucket_key(sender_id, &resolved_limit);
+        match &self.redis_ref {
+            Some(redis_ref) => {
+                let outcome = consume_redis(
+                    redis_ref,
+                    &self.redis_key(&key),
+                    &resolved_limit.rule,
+                    sender_name,
+                    now,
+                )
+                .await;
+                match outcome {
+                    Ok(outcome) => build_result(&resolved_limit, outcome),
+                    Err(err) => {
+                        warn!("{LOG_PREFIX} message rate limit check failed, allowing sender {sender_id}: {err}");
+                        unlimited_result(Some(resolved_limit))
+                    }
+                }
+            }
+            None => build_result(
+                &resolved_limit,
+                self.consume_memory(&key, &resolved_limit.rule, sender_name, now),
+            ),
+        }
+    }
+
+    pub async fn list(&self) -> Result<Vec<MessageRateLimitUsageRow>> {
+        let now = Local::now().timestamp();
+        let mut rows = match &self.redis_ref {
+            Some(redis_ref) => self.list_redis(redis_ref, now).await?,
+            None => self.list_memory(now),
+        };
+        rows.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.sender_id.cmp(&b.sender_id))
+        });
+        Ok(rows)
+    }
+
+    pub async fn reset(&self, sender_id: &str) -> Result<u64> {
+        match &self.redis_ref {
+            Some(redis_ref) => self.reset_redis(redis_ref, sender_id).await,
+            None => {
+                let mut buckets = self.memory_buckets.lock().unwrap();
+                let before = buckets.len();
+                buckets.retain(|key, _| key.sender_id != sender_id);
+                Ok((before - buckets.len()) as u64)
+            }
+        }
+    }
+
+    fn redis_key(&self, key: &MessageRateLimitBucketKey) -> String {
+        format!(
+            "{REDIS_KEY_PREFIX}:{}:{}:{}:{}:{}:{}",
+            self.agent_id,
+            key.sender_id,
+            key.scope_type,
+            key.scope_key,
+            key.window_unit,
+            key.window_size
+        )
+    }
+
+    fn consume_memory(
+        &self,
+        key: &MessageRateLimitBucketKey,
+        rule: &QqChatMessageRateLimitRule,
+        sender_name: Option<&str>,
+        now: i64,
+    ) -> (i64, i64, i64) {
+        let window_seconds = rule.window_seconds().unwrap_or(0);
+        let max_calls = rule.max_calls.unwrap_or(0) as i64;
+        let mut buckets = self.memory_buckets.lock().unwrap();
+        buckets.retain(|_, bucket| now - bucket.window_started_at < bucket.window_seconds);
+        let bucket = buckets.entry(key.clone()).or_insert_with(|| MessageRateLimitBucket {
+            window_started_at: now,
+            window_seconds,
+            max_calls,
+            ..Default::default()
+        });
+
+        let used_before = bucket.used_calls;
+        let allowed = used_before < max_calls;
+        let first_block = !allowed && !bucket.first_block_reply_sent;
+        if allowed {
+            bucket.used_calls += 1;
+        } else {
+            bucket.first_block_reply_sent = true;
+        }
+        bucket.max_calls = max_calls;
+        bucket.updated_at = now;
+        bucket.sender_name = sender_name.filter(|name| !name.is_empty()).map(str::to_string);
+        (allowed as i64, used_before, first_block as i64)
+    }
+
+    fn list_memory(&self, now: i64) -> Vec<MessageRateLimitUsageRow> {
+        let mut buckets = self.memory_buckets.lock().unwrap();
+        buckets.retain(|_, bucket| now - bucket.window_started_at < bucket.window_seconds);
+        buckets
+            .iter()
+            .map(|(key, bucket)| usage_row(key, bucket))
+            .collect()
+    }
+
+    async fn list_redis(
+        &self,
+        redis_ref: &Arc<RedisConfig>,
+        now: i64,
+    ) -> Result<Vec<MessageRateLimitUsageRow>> {
+        let key_prefix = format!("{REDIS_KEY_PREFIX}:{}:", self.agent_id);
+        let keys = redis::scan_keys(redis_ref, &format!("{key_prefix}*")).await?;
+        let mut rows = Vec::new();
+        for key in keys {
+            let Some(raw) = redis::get_value(redis_ref, &key).await? else {
+                continue;
+            };
+            let bucket: MessageRateLimitBucket = serde_json::from_str(&raw)?;
+            if now - bucket.window_started_at >= bucket.window_seconds {
+                continue;
+            }
+            let Some(key) = key.strip_prefix(&key_prefix).and_then(parse_redis_key) else {
+                continue;
+            };
+            rows.push(usage_row(&key, &bucket));
+        }
+        Ok(rows)
+    }
+
+    async fn reset_redis(&self, redis_ref: &Arc<RedisConfig>, sender_id: &str) -> Result<u64> {
+        let keys = redis::scan_keys(
+            redis_ref,
+            &format!("{REDIS_KEY_PREFIX}:{}:{sender_id}:*", self.agent_id),
+        )
+        .await?;
+        let mut deleted = 0u64;
+        for key in keys {
+            deleted += redis::del_value(redis_ref, &key).await? as u64;
+        }
+        Ok(deleted)
+    }
 }
 
-pub fn severe_warning_prompt_text() -> &'static str {
-    MESSAGE_RATE_LIMIT_SEVERE_WARNING_PROMPT
+pub fn register_message_rate_limit_store(agent_id: &str, store: Arc<MessageRateLimitStore>) {
+    if let Ok(mut guard) = message_rate_limit_stores().write() {
+        guard.insert(agent_id.to_string(), store);
+    }
+}
+
+pub fn unregister_message_rate_limit_store(agent_id: &str) {
+    if let Ok(mut guard) = message_rate_limit_stores().write() {
+        guard.remove(agent_id);
+    }
+}
+
+pub fn message_rate_limit_store(agent_id: &str) -> Option<Arc<MessageRateLimitStore>> {
+    message_rate_limit_stores()
+        .read()
+        .ok()
+        .and_then(|guard| guard.get(agent_id).cloned())
 }
 
 pub fn resolve_message_rate_limit(
@@ -133,83 +363,84 @@ pub fn resolve_message_rate_limit(
         })
 }
 
-pub async fn consume_message_rate_limit(
-    connection: &RelationalDbConnection,
-    agent_id: &str,
+async fn consume_redis(
+    redis_ref: &Arc<RedisConfig>,
+    key: &str,
+    rule: &QqChatMessageRateLimitRule,
+    sender_name: Option<&str>,
+    now: i64,
+) -> Result<(i64, i64, i64)> {
+    redis::eval_script(
+        redis_ref,
+        key,
+        CONSUME_SCRIPT,
+        &[
+            &now.to_string(),
+            &rule.window_seconds().unwrap_or(0).to_string(),
+            &rule.max_calls.unwrap_or(0).to_string(),
+            sender_name.unwrap_or_default(),
+        ],
+    )
+    .await
+}
+
+fn bucket_key(
     sender_id: &str,
-    group_id: Option<&str>,
-    config: &QqChatRoleServiceConfig,
-) -> Result<MessageRateLimitCheckResult> {
-    let Some(resolved_limit) = resolve_message_rate_limit(config, sender_id, group_id) else {
-        return Ok(unlimited_result(None));
-    };
-
-    if resolved_limit.rule.is_effectively_unlimited() {
-        return Ok(unlimited_result(Some(resolved_limit)));
-    }
-
-    match connection {
-        RelationalDbConnection::MySql(config_ref) => {
-            consume_message_rate_limit_mysql(config_ref, agent_id, sender_id, &resolved_limit).await
-        }
-        RelationalDbConnection::Sqlite(config_ref) => {
-            consume_message_rate_limit_sqlite(config_ref, agent_id, sender_id, &resolved_limit)
-                .await
-        }
+    resolved_limit: &ResolvedMessageRateLimit,
+) -> MessageRateLimitBucketKey {
+    MessageRateLimitBucketKey {
+        sender_id: sender_id.to_string(),
+        scope_type: resolved_limit.scope_type.clone(),
+        scope_key: resolved_limit.scope_key.clone(),
+        window_unit: resolved_limit
+            .rule
+            .window_unit
+            .expect("sanitized rule")
+            .as_str()
+            .to_string(),
+        window_size: resolved_limit.rule.window_size,
     }
 }
 
-pub fn consume_message_rate_limit_blocking(
-    connection: &RelationalDbConnection,
-    agent_id: &str,
-    sender_id: &str,
-    group_id: Option<&str>,
-    config: &QqChatRoleServiceConfig,
-) -> Result<MessageRateLimitCheckResult> {
-    let connection = connection.clone();
-    let agent_id = agent_id.to_string();
-    let sender_id = sender_id.to_string();
-    let group_id = group_id.map(ToOwned::to_owned);
-    let config = config.clone();
-    let run = async move {
-        consume_message_rate_limit(&connection, &agent_id, &sender_id, group_id.as_deref(), &config)
-            .await
-    };
+fn parse_redis_key(key: &str) -> Option<MessageRateLimitBucketKey> {
+    let mut parts = key.split(':');
+    let sender_id = parts.next()?.to_string();
+    let scope_type = parts.next()?.to_string();
+    let scope_key = parts.next()?.to_string();
+    let window_unit = parts.next()?.to_string();
+    let window_size = parts.next()?.parse().ok()?;
+    Some(MessageRateLimitBucketKey {
+        sender_id,
+        scope_type,
+        scope_key,
+        window_unit,
+        window_size,
+    })
+}
 
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        block_in_place(|| handle.block_on(run))
-    } else {
-        tokio::runtime::Runtime::new()?.block_on(run)
+fn usage_row(
+    key: &MessageRateLimitBucketKey,
+    bucket: &MessageRateLimitBucket,
+) -> MessageRateLimitUsageRow {
+    MessageRateLimitUsageRow {
+        sender_id: key.sender_id.clone(),
+        sender_name: bucket.sender_name.clone(),
+        scope_type: key.scope_type.clone(),
+        scope_key: key.scope_key.clone(),
+        window_unit: key.window_unit.clone(),
+        window_size: key.window_size,
+        used_calls: bucket.used_calls,
+        max_calls: bucket.max_calls,
+        updated_at: format_unix_seconds(bucket.updated_at),
     }
 }
 
-pub async fn list_message_rate_limit_usage(
-    connection: &RelationalDbConnection,
-    agent_id: &str,
-) -> Result<Vec<MessageRateLimitUsageRow>> {
-    match connection {
-        RelationalDbConnection::MySql(config) => {
-            list_message_rate_limit_usage_mysql(config, agent_id).await
-        }
-        RelationalDbConnection::Sqlite(config) => {
-            list_message_rate_limit_usage_sqlite(config, agent_id).await
-        }
-    }
-}
-
-pub async fn reset_message_rate_limit_usage(
-    connection: &RelationalDbConnection,
-    agent_id: &str,
-    sender_id: &str,
-) -> Result<u64> {
-    match connection {
-        RelationalDbConnection::MySql(config) => {
-            reset_message_rate_limit_usage_mysql(config, agent_id, sender_id).await
-        }
-        RelationalDbConnection::Sqlite(config) => {
-            reset_message_rate_limit_usage_sqlite(config, agent_id, sender_id).await
-        }
-    }
+fn format_unix_seconds(value: i64) -> String {
+    Local
+        .timestamp_opt(value, 0)
+        .single()
+        .map(|time| format_db_timestamp(time.naive_local()))
+        .unwrap_or_default()
 }
 
 fn unlimited_result(
@@ -230,338 +461,17 @@ fn unlimited_result(
     }
 }
 
-async fn consume_message_rate_limit_mysql(
-    config: &Arc<MySqlConfig>,
-    agent_id: &str,
-    sender_id: &str,
+fn build_result(
     resolved_limit: &ResolvedMessageRateLimit,
-) -> Result<MessageRateLimitCheckResult> {
-    let pool = mysql_pool(config)?;
-    let mut tx = pool.begin().await.map_err(Error::Database)?;
-    let result =
-        consume_message_rate_limit_mysql_tx(&mut tx, agent_id, sender_id, resolved_limit).await?;
-    tx.commit().await.map_err(Error::Database)?;
-    Ok(result)
-}
-
-async fn consume_message_rate_limit_mysql_tx(
-    tx: &mut Transaction<'_, MySql>,
-    agent_id: &str,
-    sender_id: &str,
-    resolved_limit: &ResolvedMessageRateLimit,
-) -> Result<MessageRateLimitCheckResult> {
-    let now = Local::now().naive_local();
-    let bucket =
-        get_message_rate_limit_bucket_mysql(tx, agent_id, sender_id, resolved_limit).await?;
-    consume_bucket_mysql(tx, now, bucket, agent_id, sender_id, resolved_limit).await
-}
-
-async fn consume_bucket_mysql(
-    tx: &mut Transaction<'_, MySql>,
-    now: NaiveDateTime,
-    bucket: Option<MessageRateLimitBucket>,
-    agent_id: &str,
-    sender_id: &str,
-    resolved_limit: &ResolvedMessageRateLimit,
-) -> Result<MessageRateLimitCheckResult> {
+    outcome: (i64, i64, i64),
+) -> MessageRateLimitCheckResult {
+    let (allowed, used_before, first_block) = outcome;
+    let used_before = used_before.max(0) as usize;
     let max_calls = resolved_limit.rule.max_calls.unwrap_or(0);
-    let bucket_state = active_bucket_state(bucket.as_ref(), &resolved_limit.rule, now);
-    let window_started_at = bucket_state.window_started_at;
-    let used_before = bucket_state.used_calls;
-
-    if used_before >= max_calls {
-        if !bucket_state.first_block_reply_sent {
-            sqlx::query(
-                "UPDATE qq_chat_agent_service_message_rate_limit \
-                 SET first_block_reply_sent = 1, updated_at = ? \
-                 WHERE agent_id = ? AND sender_id = ? AND scope_type = ? AND scope_key = ? AND window_unit = ? AND window_size = ?",
-            )
-            .bind(now)
-            .bind(agent_id)
-            .bind(sender_id)
-            .bind(&resolved_limit.scope_type)
-            .bind(&resolved_limit.scope_key)
-            .bind(resolved_limit.rule.window_unit.expect("sanitized rule").as_str())
-            .bind(resolved_limit.rule.window_size)
-            .execute(&mut **tx)
-            .await
-            .map_err(Error::Database)?;
-        }
-
-        return Ok(build_blocked_result(
-            resolved_limit,
-            used_before,
-            max_calls,
-            bucket_state.first_block_reply_sent,
-        ));
-    }
-
-    let used_after = used_before + 1;
-    sqlx::query(
-        "INSERT INTO qq_chat_agent_service_message_rate_limit \
-         (agent_id, sender_id, scope_type, scope_key, window_unit, window_size, window_started_at, used_calls, max_calls, unlimited, first_block_reply_sent, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?) \
-         ON DUPLICATE KEY UPDATE window_started_at = VALUES(window_started_at), used_calls = VALUES(used_calls), max_calls = VALUES(max_calls), unlimited = 0, first_block_reply_sent = 0, updated_at = VALUES(updated_at)",
-    )
-    .bind(agent_id)
-    .bind(sender_id)
-    .bind(&resolved_limit.scope_type)
-    .bind(&resolved_limit.scope_key)
-    .bind(resolved_limit.rule.window_unit.expect("sanitized rule").as_str())
-    .bind(resolved_limit.rule.window_size)
-    .bind(window_started_at)
-    .bind(used_after as i64)
-    .bind(max_calls as i64)
-    .bind(now)
-    .bind(now)
-    .execute(&mut **tx)
-    .await
-    .map_err(Error::Database)?;
-
-    Ok(build_allowed_result(resolved_limit, used_before, used_after, max_calls))
-}
-
-async fn get_message_rate_limit_bucket_mysql(
-    tx: &mut Transaction<'_, MySql>,
-    agent_id: &str,
-    sender_id: &str,
-    resolved_limit: &ResolvedMessageRateLimit,
-) -> Result<Option<MessageRateLimitBucket>> {
-    let row = sqlx::query(
-        "SELECT used_calls, max_calls, unlimited, window_started_at, first_block_reply_sent \
-         FROM qq_chat_agent_service_message_rate_limit \
-         WHERE agent_id = ? AND sender_id = ? AND scope_type = ? AND scope_key = ? AND window_unit = ? AND window_size = ? \
-         LIMIT 1 FOR UPDATE",
-    )
-    .bind(agent_id)
-    .bind(sender_id)
-    .bind(&resolved_limit.scope_type)
-    .bind(&resolved_limit.scope_key)
-    .bind(resolved_limit.rule.window_unit.expect("sanitized rule").as_str())
-    .bind(resolved_limit.rule.window_size)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(Error::Database)?;
-    Ok(row.map(map_message_rate_limit_bucket_mysql))
-}
-
-async fn consume_message_rate_limit_sqlite(
-    config: &Arc<SqliteConfig>,
-    agent_id: &str,
-    sender_id: &str,
-    resolved_limit: &ResolvedMessageRateLimit,
-) -> Result<MessageRateLimitCheckResult> {
-    let pool = sqlite_pool(config)?;
-    let mut tx = pool.begin().await.map_err(Error::Database)?;
-    let result =
-        consume_message_rate_limit_sqlite_tx(&mut tx, agent_id, sender_id, resolved_limit).await?;
-    tx.commit().await.map_err(Error::Database)?;
-    Ok(result)
-}
-
-async fn consume_message_rate_limit_sqlite_tx(
-    tx: &mut Transaction<'_, Sqlite>,
-    agent_id: &str,
-    sender_id: &str,
-    resolved_limit: &ResolvedMessageRateLimit,
-) -> Result<MessageRateLimitCheckResult> {
-    let now = Local::now().naive_local();
-    let bucket =
-        get_message_rate_limit_bucket_sqlite(tx, agent_id, sender_id, resolved_limit).await?;
-    let max_calls = resolved_limit.rule.max_calls.unwrap_or(0);
-    let bucket_state = active_bucket_state(bucket.as_ref(), &resolved_limit.rule, now);
-    let window_started_at = bucket_state.window_started_at;
-    let used_before = bucket_state.used_calls;
-
-    if used_before >= max_calls {
-        if !bucket_state.first_block_reply_sent {
-            sqlx::query(
-                "UPDATE qq_chat_agent_service_message_rate_limit \
-                 SET first_block_reply_sent = 1, updated_at = ? \
-                 WHERE agent_id = ? AND sender_id = ? AND scope_type = ? AND scope_key = ? AND window_unit = ? AND window_size = ?",
-            )
-            .bind(format_db_timestamp(now))
-            .bind(agent_id)
-            .bind(sender_id)
-            .bind(&resolved_limit.scope_type)
-            .bind(&resolved_limit.scope_key)
-            .bind(resolved_limit.rule.window_unit.expect("sanitized rule").as_str())
-            .bind(resolved_limit.rule.window_size)
-            .execute(&mut **tx)
-            .await
-            .map_err(Error::Database)?;
-        }
-
-        return Ok(build_blocked_result(
-            resolved_limit,
-            used_before,
-            max_calls,
-            bucket_state.first_block_reply_sent,
-        ));
-    }
-
-    let used_after = used_before + 1;
-    let now_text = format_db_timestamp(now);
-    let window_started_at_text = format_db_timestamp(window_started_at);
-    sqlx::query(
-        "INSERT INTO qq_chat_agent_service_message_rate_limit \
-         (agent_id, sender_id, scope_type, scope_key, window_unit, window_size, window_started_at, used_calls, max_calls, unlimited, first_block_reply_sent, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?) \
-         ON CONFLICT(agent_id, sender_id, scope_type, scope_key, window_unit, window_size) \
-         DO UPDATE SET window_started_at = excluded.window_started_at, used_calls = excluded.used_calls, max_calls = excluded.max_calls, unlimited = 0, first_block_reply_sent = 0, updated_at = excluded.updated_at",
-    )
-    .bind(agent_id)
-    .bind(sender_id)
-    .bind(&resolved_limit.scope_type)
-    .bind(&resolved_limit.scope_key)
-    .bind(resolved_limit.rule.window_unit.expect("sanitized rule").as_str())
-    .bind(resolved_limit.rule.window_size)
-    .bind(window_started_at_text)
-    .bind(used_after as i64)
-    .bind(max_calls as i64)
-    .bind(now_text.clone())
-    .bind(now_text)
-    .execute(&mut **tx)
-    .await
-    .map_err(Error::Database)?;
-
-    Ok(build_allowed_result(resolved_limit, used_before, used_after, max_calls))
-}
-
-async fn get_message_rate_limit_bucket_sqlite(
-    tx: &mut Transaction<'_, Sqlite>,
-    agent_id: &str,
-    sender_id: &str,
-    resolved_limit: &ResolvedMessageRateLimit,
-) -> Result<Option<MessageRateLimitBucket>> {
-    let row = sqlx::query(
-        "SELECT used_calls, max_calls, unlimited, window_started_at, first_block_reply_sent \
-         FROM qq_chat_agent_service_message_rate_limit \
-         WHERE agent_id = ? AND sender_id = ? AND scope_type = ? AND scope_key = ? AND window_unit = ? AND window_size = ? \
-         LIMIT 1",
-    )
-    .bind(agent_id)
-    .bind(sender_id)
-    .bind(&resolved_limit.scope_type)
-    .bind(&resolved_limit.scope_key)
-    .bind(resolved_limit.rule.window_unit.expect("sanitized rule").as_str())
-    .bind(resolved_limit.rule.window_size)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(Error::Database)?;
-    Ok(row.map(map_message_rate_limit_bucket_sqlite))
-}
-
-async fn list_message_rate_limit_usage_mysql(
-    config: &Arc<MySqlConfig>,
-    agent_id: &str,
-) -> Result<Vec<MessageRateLimitUsageRow>> {
-    let rows = sqlx::query(
-        "SELECT r.sender_id, r.scope_type, r.scope_key, r.window_unit, r.window_size, r.used_calls, r.max_calls, r.unlimited, r.updated_at, \
-            (SELECT m.sender_name FROM message_record m WHERE m.sender_id = r.sender_id ORDER BY m.send_time DESC, m.id DESC LIMIT 1) AS sender_name \
-         FROM qq_chat_agent_service_message_rate_limit r \
-         WHERE r.agent_id = ? \
-         ORDER BY r.updated_at DESC, r.sender_id ASC",
-    )
-    .bind(agent_id)
-    .fetch_all(mysql_pool(config)?)
-    .await
-    .map_err(Error::Database)?;
-    Ok(rows.into_iter().map(map_message_rate_limit_usage_mysql).collect())
-}
-
-async fn list_message_rate_limit_usage_sqlite(
-    config: &Arc<SqliteConfig>,
-    agent_id: &str,
-) -> Result<Vec<MessageRateLimitUsageRow>> {
-    let rows = sqlx::query(
-        "SELECT r.sender_id, r.scope_type, r.scope_key, r.window_unit, r.window_size, r.used_calls, r.max_calls, r.unlimited, r.updated_at, \
-            (SELECT m.sender_name FROM message_record m WHERE m.sender_id = r.sender_id ORDER BY m.send_time DESC, m.id DESC LIMIT 1) AS sender_name \
-         FROM qq_chat_agent_service_message_rate_limit r \
-         WHERE r.agent_id = ? \
-         ORDER BY r.updated_at DESC, r.sender_id ASC",
-    )
-    .bind(agent_id)
-    .fetch_all(sqlite_pool(config)?)
-    .await
-    .map_err(Error::Database)?;
-    Ok(rows.into_iter().map(map_message_rate_limit_usage_sqlite).collect())
-}
-
-async fn reset_message_rate_limit_usage_mysql(
-    config: &Arc<MySqlConfig>,
-    agent_id: &str,
-    sender_id: &str,
-) -> Result<u64> {
-    let result = sqlx::query(
-        "DELETE FROM qq_chat_agent_service_message_rate_limit WHERE agent_id = ? AND sender_id = ?",
-    )
-    .bind(agent_id)
-    .bind(sender_id)
-    .execute(mysql_pool(config)?)
-    .await
-    .map_err(Error::Database)?;
-    Ok(result.rows_affected())
-}
-
-async fn reset_message_rate_limit_usage_sqlite(
-    config: &Arc<SqliteConfig>,
-    agent_id: &str,
-    sender_id: &str,
-) -> Result<u64> {
-    let result = sqlx::query(
-        "DELETE FROM qq_chat_agent_service_message_rate_limit WHERE agent_id = ? AND sender_id = ?",
-    )
-    .bind(agent_id)
-    .bind(sender_id)
-    .execute(sqlite_pool(config)?)
-    .await
-    .map_err(Error::Database)?;
-    Ok(result.rows_affected())
-}
-
-fn map_message_rate_limit_bucket_mysql(row: MySqlRow) -> MessageRateLimitBucket {
-    MessageRateLimitBucket {
-        used_calls: row.get("used_calls"),
-        window_started_at: row.get("window_started_at"),
-        first_block_reply_sent: row.get::<i8, _>("first_block_reply_sent") != 0,
-    }
-}
-
-fn map_message_rate_limit_bucket_sqlite(row: SqliteRow) -> MessageRateLimitBucket {
-    let window_started_at_text: String = row.get("window_started_at");
-    MessageRateLimitBucket {
-        used_calls: row.get("used_calls"),
-        window_started_at: parse_sqlite_timestamp_or_now(&window_started_at_text),
-        first_block_reply_sent: row.get::<i64, _>("first_block_reply_sent") != 0,
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ActiveMessageRateLimitBucketState {
-    window_started_at: NaiveDateTime,
-    used_calls: usize,
-    first_block_reply_sent: bool,
-}
-
-fn active_bucket_state(
-    bucket: Option<&MessageRateLimitBucket>,
-    rule: &QqChatMessageRateLimitRule,
-    now: NaiveDateTime,
-) -> ActiveMessageRateLimitBucketState {
-    match bucket {
-        Some(existing) if !window_expired(existing.window_started_at, rule, now) => {
-            ActiveMessageRateLimitBucketState {
-                window_started_at: existing.window_started_at,
-                used_calls: existing.used_calls.max(0) as usize,
-                first_block_reply_sent: existing.first_block_reply_sent,
-            }
-        }
-        _ => ActiveMessageRateLimitBucketState {
-            window_started_at: now,
-            used_calls: 0,
-            first_block_reply_sent: false,
-        },
+    if allowed != 0 {
+        build_allowed_result(resolved_limit, used_before, used_before + 1, max_calls)
+    } else {
+        build_blocked_result(resolved_limit, used_before, max_calls, first_block == 0)
     }
 }
 
@@ -641,57 +551,4 @@ fn warning_prompt_for_level(level: &MessageRateLimitWarningLevel) -> &'static st
         MessageRateLimitWarningLevel::Warning => MESSAGE_RATE_LIMIT_WARNING_PROMPT,
         MessageRateLimitWarningLevel::Severe => MESSAGE_RATE_LIMIT_SEVERE_WARNING_PROMPT,
     }
-}
-
-fn map_message_rate_limit_usage_mysql(row: MySqlRow) -> MessageRateLimitUsageRow {
-    MessageRateLimitUsageRow {
-        sender_id: row.get("sender_id"),
-        sender_name: row.get("sender_name"),
-        scope_type: row.get("scope_type"),
-        scope_key: row.get("scope_key"),
-        window_unit: row.get("window_unit"),
-        window_size: row.get("window_size"),
-        used_calls: row.get("used_calls"),
-        max_calls: row.get("max_calls"),
-        unlimited: row.get::<i8, _>("unlimited") != 0,
-        updated_at: format_db_timestamp(row.get("updated_at")),
-    }
-}
-
-fn map_message_rate_limit_usage_sqlite(row: SqliteRow) -> MessageRateLimitUsageRow {
-    MessageRateLimitUsageRow {
-        sender_id: row.get("sender_id"),
-        sender_name: row.get("sender_name"),
-        scope_type: row.get("scope_type"),
-        scope_key: row.get("scope_key"),
-        window_unit: row.get("window_unit"),
-        window_size: row.get("window_size"),
-        used_calls: row.get("used_calls"),
-        max_calls: row.get("max_calls"),
-        unlimited: row.get::<i64, _>("unlimited") != 0,
-        updated_at: row.get("updated_at"),
-    }
-}
-
-fn window_expired(
-    window_started_at: NaiveDateTime,
-    rule: &QqChatMessageRateLimitRule,
-    now: NaiveDateTime,
-) -> bool {
-    let Some(seconds) = rule.window_seconds() else {
-        return false;
-    };
-    now.signed_duration_since(window_started_at) >= Duration::seconds(seconds)
-}
-
-fn mysql_pool(config: &Arc<MySqlConfig>) -> Result<&sqlx::mysql::MySqlPool> {
-    config.pool.as_ref().ok_or_else(|| {
-        Error::ValidationError("message-rate-limit mysql pool is not initialized".to_string())
-    })
-}
-
-fn sqlite_pool(config: &Arc<SqliteConfig>) -> Result<&sqlx::sqlite::SqlitePool> {
-    config.pool.as_ref().ok_or_else(|| {
-        Error::ValidationError("message-rate-limit sqlite pool is not initialized".to_string())
-    })
 }

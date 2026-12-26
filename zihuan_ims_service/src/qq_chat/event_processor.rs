@@ -36,8 +36,7 @@ use super::steer::try_handle_busy_session_steer;
 use super::turn_workflow::{run_turn, TurnInput};
 use crate::qq_chat::resources::current_qq_chat_role_service_config;
 use crate::storage::message_rate_limit_store::{
-    consume_message_rate_limit_blocking, MessageRateLimitBlockAction, MessageRateLimitCheckResult,
-    MESSAGE_RATE_LIMIT_BLOCKED_REPLY,
+    MessageRateLimitBlockAction, MessageRateLimitCheckResult, MESSAGE_RATE_LIMIT_BLOCKED_REPLY,
 };
 use crate::storage::qq_chat_session_store::{release_session, try_claim_session};
 
@@ -115,60 +114,58 @@ pub(crate) fn process_event(
         }
     }
 
-    let mut message_rate_limit = None;
-    if let Some(rdb_pool) = ctx.rdb_pool {
-        let group_id_text = event.group_id.clone();
-        let config = current_qq_chat_role_service_config()?;
-        let rate_limit_result = consume_message_rate_limit_blocking(
-            rdb_pool,
-            agent_id,
-            &sender_id,
-            group_id_text.as_deref(),
-            &config,
-        )?;
-        if !rate_limit_result.allowed {
-            match rate_limit_result.block_action {
-                MessageRateLimitBlockAction::ReplyOnce => {
-                    let bot_id = get_bot_id(ctx.adapter);
-                    let blocked_reply = rate_limit_result
-                        .blocked_reply
-                        .unwrap_or_else(|| MESSAGE_RATE_LIMIT_BLOCKED_REPLY.to_string());
-                    let mention_target_id = (is_group && rate_limit_result.mention_sender_on_block)
-                        .then_some(sender_id.as_str());
-                    send_direct_notification_text_reply(
-                        &QqChatTaskTrace::new(Local::now()),
-                        ctx.adapter,
-                        &target_id,
-                        ctx.rdb_pool,
-                        event.group_name.as_deref(),
-                        ctx.bot_name,
-                        &bot_id,
-                        &blocked_reply,
-                        is_group,
-                        mention_target_id,
-                        ctx.max_message_length,
-                    )?;
-                    info!(
-                        "{LOG_PREFIX} Message rate-limited with reply: message_id={} sender={} group={:?}",
-                        event.message_id, sender_id, event.group_id
-                    );
-                }
-                MessageRateLimitBlockAction::Silent => {
-                    info!(
-                        "{LOG_PREFIX} Message rate-limited silently: message_id={} sender={} group={:?}",
-                        event.message_id, sender_id, event.group_id
-                    );
-                }
-                MessageRateLimitBlockAction::None => {
-                    info!(
-                        "{LOG_PREFIX} Message rate-limited without block action: message_id={} sender={} group={:?}",
-                        event.message_id, sender_id, event.group_id
-                    );
-                }
+    let config = current_qq_chat_role_service_config()?;
+    let sender_name = zihuan_core::ims_bot_adapter::utils::sender_display_name!(
+        &event.sender.nickname,
+        &event.sender.card
+    );
+    let message_rate_limit = block_async(service.config.message_rate_limit.consume(
+        &sender_id,
+        Some(&sender_name),
+        event.group_id.as_deref(),
+        &config,
+    ));
+    if !message_rate_limit.allowed {
+        match message_rate_limit.block_action {
+            MessageRateLimitBlockAction::ReplyOnce => {
+                let bot_id = get_bot_id(ctx.adapter);
+                let blocked_reply = message_rate_limit
+                    .blocked_reply
+                    .unwrap_or_else(|| MESSAGE_RATE_LIMIT_BLOCKED_REPLY.to_string());
+                let mention_target_id = (is_group && message_rate_limit.mention_sender_on_block)
+                    .then_some(sender_id.as_str());
+                send_direct_notification_text_reply(
+                    &QqChatTaskTrace::new(Local::now()),
+                    ctx.adapter,
+                    &target_id,
+                    ctx.rdb_pool,
+                    event.group_name.as_deref(),
+                    ctx.bot_name,
+                    &bot_id,
+                    &blocked_reply,
+                    is_group,
+                    mention_target_id,
+                    ctx.max_message_length,
+                )?;
+                info!(
+                    "{LOG_PREFIX} Message rate-limited with reply: message_id={} sender={} group={:?}",
+                    event.message_id, sender_id, event.group_id
+                );
             }
-            return Ok(());
+            MessageRateLimitBlockAction::Silent => {
+                info!(
+                    "{LOG_PREFIX} Message rate-limited silently: message_id={} sender={} group={:?}",
+                    event.message_id, sender_id, event.group_id
+                );
+            }
+            MessageRateLimitBlockAction::None => {
+                info!(
+                    "{LOG_PREFIX} Message rate-limited without block action: message_id={} sender={} group={:?}",
+                    event.message_id, sender_id, event.group_id
+                );
+            }
         }
-        message_rate_limit = Some(rate_limit_result);
+        return Ok(());
     }
 
     let (claimed, claim_token) = try_claim_session(session, &sender_id);
@@ -204,7 +201,7 @@ pub(crate) fn process_event(
                 &sender_id,
                 &target_id,
                 is_group,
-                message_rate_limit.as_ref(),
+                Some(&message_rate_limit),
                 ctx,
             )
         };
