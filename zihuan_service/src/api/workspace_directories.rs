@@ -8,6 +8,7 @@ use serde_json::json;
 use zihuan_core::system_config::{
     load_section, save_section, WorkspaceDirectoryHistory, WorkspaceDirectoryHistorySection,
 };
+use zihuan_core::utils::path_utils::path_to_string;
 
 const MAX_RECENT_DIRECTORIES: usize = 20;
 
@@ -170,10 +171,6 @@ fn updated_recent_directories(mut paths: Vec<String>, path: &str) -> Vec<String>
     paths.insert(0, path.to_string());
     paths.truncate(MAX_RECENT_DIRECTORIES);
     paths
-}
-
-fn path_to_string(path: &Path) -> String {
-    path.to_string_lossy().to_string()
 }
 
 #[derive(Debug)]

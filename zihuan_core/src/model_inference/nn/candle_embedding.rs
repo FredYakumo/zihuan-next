@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use crate::error::{Error, Result};
 use crate::model_inference::llm::embedding_base::{EmbeddingBase, EmbeddingRuntimeInfo};
+use crate::utils::path_utils::canonical_display_path;
 use candle_core::{safetensors, DType, Device, IndexOp, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::qwen3::{Config, Model};
@@ -280,8 +281,8 @@ pub fn resolve_model_dir(model_name: &str) -> Result<PathBuf> {
         return Err(Error::ValidationError(format!(
             "local embedding model '{}' was not found.\nexpected_dir='{}'\nmodel_root='{}'\ncwd='{}'\n{}",
             trimmed,
-            display_path(&model_dir),
-            display_path(model_root),
+            canonical_display_path(&model_dir),
+            canonical_display_path(model_root),
             current_dir_display(),
             available_hint
         )));
@@ -294,7 +295,7 @@ pub fn resolve_model_dir(model_name: &str) -> Result<PathBuf> {
                 "local embedding model '{}' is missing required file '{}'\nmodel_dir='{}'\ncwd='{}'",
                 trimmed,
                 path.display(),
-                display_path(&model_dir),
+                canonical_display_path(&model_dir),
                 current_dir_display()
             )));
         }
@@ -328,10 +329,6 @@ fn current_dir_display() -> String {
     std::env::current_dir()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|_| "<unknown>".to_string())
-}
-
-fn display_path(path: &Path) -> String {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf()).display().to_string()
 }
 
 fn select_preferred_device(model_name: &str) -> Device {

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use zihuan_core::graph::script_tool::materialize_script_source;
 use zihuan_core::graph::tool_spec::{ScriptToolConfig, ScriptToolLanguage};
 
-use super::{render_bad_request, render_unprocessable_entity};
+use crate::util::http::{render_bad_request, render_unprocessable_entity};
 
 /// Namespace the manifest scratch file is materialized under. Distinct from any tool id, because
 /// a manifest read is a stateless inspection of a source that may not be saved yet.

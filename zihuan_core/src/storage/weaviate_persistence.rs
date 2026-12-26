@@ -10,6 +10,7 @@ use crate::error::{Error, Result};
 use crate::ims_bot_adapter::models::event_model::MessageEvent;
 use crate::ims_bot_adapter::models::message::{collect_media_records, Message, PersistedMedia};
 use crate::model_inference::llm::embedding_base::EmbeddingBase;
+use crate::utils::string_utils::optional_non_empty_string;
 use crate::weaviate::WeaviateRef;
 
 pub fn upsert_message_event(
@@ -49,8 +50,8 @@ pub fn upsert_qq_message_list(
     let message_id = required_non_empty_string(message_id, "message_id")?;
     let sender_id = required_non_empty_string(sender_id, "sender_id")?;
     let sender_name = required_non_empty_string(sender_name, "sender_name")?;
-    let group_id = normalize_optional_string(group_id);
-    let group_name = normalize_optional_string(group_name);
+    let group_id = optional_non_empty_string(group_id);
+    let group_name = optional_non_empty_string(group_name);
     let content = messages.iter().map(|message| message.to_string()).collect::<Vec<_>>().join("");
     if content.trim().is_empty() {
         return Err(Error::ValidationError(
@@ -151,9 +152,9 @@ pub fn build_image_record_properties(media: &PersistedMedia) -> Result<Value> {
         "media_id": media_id,
         "original_source": original_source,
         "rustfs_path": rustfs_path,
-        "name": normalize_optional_string(media.name.as_deref()),
-        "description": normalize_optional_string(media.description.as_deref()),
-        "mime_type": normalize_optional_string(media.mime_type.as_deref()),
+        "name": optional_non_empty_string(media.name.as_deref()),
+        "description": optional_non_empty_string(media.description.as_deref()),
+        "mime_type": optional_non_empty_string(media.mime_type.as_deref()),
         "source": media.source.to_string(),
     }))
 }
@@ -164,10 +165,6 @@ fn required_non_empty_string(value: &str, field_name: &str) -> Result<String> {
         return Err(Error::ValidationError(format!("{field_name} must not be empty")));
     }
     Ok(trimmed.to_string())
-}
-
-fn normalize_optional_string(value: Option<&str>) -> Option<String> {
-    value.map(str::trim).filter(|value| !value.is_empty()).map(ToOwned::to_owned)
 }
 
 #[cfg(test)]

@@ -14,6 +14,7 @@ use crate::model_inference::llm::embedding_base::EmbeddingBase;
 use crate::storage::memory::{fuse_memory_hits, sort_memory_search_hits};
 use crate::storage::{AgentMemoryAccessContext, MemoryCategory, MemoryRecord, MemorySearchHit};
 use crate::utils::memory_fingerprint::memory_fingerprint;
+use crate::utils::string_utils::is_cjk;
 
 use super::resources::MemoryAgentResources;
 
@@ -417,9 +418,4 @@ fn key_terms(key: &str) -> Vec<String> {
     }
     flush(&mut terms, &mut run);
     terms
-}
-
-/// Whether the character is a CJK ideograph, the range memory keys are written in.
-fn is_cjk(character: char) -> bool {
-    matches!(character, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}')
 }

@@ -1,6 +1,8 @@
 use salvo::prelude::*;
 use serde::Serialize;
 
+use crate::util::http::render_error;
+
 pub mod script_plugin;
 
 #[derive(Serialize)]
@@ -11,11 +13,6 @@ pub struct PluginRecord {
     pub plugin_type: String,
     pub display_name: String,
     pub description: String,
-}
-
-pub(crate) fn render_error(res: &mut Response, status: StatusCode, error: String) {
-    res.status_code(status);
-    res.render(Json(serde_json::json!({ "error": error })));
 }
 
 #[handler]

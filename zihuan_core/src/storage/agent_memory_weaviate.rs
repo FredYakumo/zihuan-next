@@ -1,9 +1,10 @@
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 use crate::retrieval::RetrievalSchema;
+use crate::utils::time_utils::parse_rfc3339;
 use crate::weaviate::WeaviateRef;
 
 use super::memory::{
@@ -642,8 +643,4 @@ fn memory_property_names(weaviate_ref: &WeaviateRef) -> Vec<String> {
 
 fn candidate_limit(top_n: usize) -> usize {
     (top_n.max(1) * DEFAULT_QUERY_CANDIDATE_MULTIPLIER).min(MAX_QUERY_CANDIDATES)
-}
-
-fn parse_rfc3339(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value).ok().map(|value| value.with_timezone(&Utc))
 }

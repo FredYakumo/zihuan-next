@@ -4,6 +4,7 @@ pub mod api;
 pub mod procedure;
 pub mod role_config;
 pub mod tools;
+mod util;
 pub mod workspace_agent_service;
 pub mod task_tracking {
     pub use crate::tools::workspace_tools::task_tracking::{

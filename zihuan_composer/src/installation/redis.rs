@@ -5,10 +5,11 @@
 use std::time::Duration;
 
 use crate::installation::{
-    access_endpoint, compose_bind_mount, endpoint_host_port, wait_for_tcp, yaml_quote,
-    DetailedComponentSource, DetailedSetupConfig,
+    access_endpoint, compose_bind_mount, endpoint_host_port, wait_for_tcp, DetailedComponentSource,
+    DetailedSetupConfig,
 };
 use crate::orchestrator::config_factory;
+use crate::util::yaml_quote;
 use zihuan_core::storage::{ConnectionConfig, ConnectionKind, RedisConnection};
 
 /// Startup budget for [`verify`].

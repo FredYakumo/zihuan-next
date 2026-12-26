@@ -3,9 +3,9 @@ use std::sync::Arc;
 use salvo::prelude::*;
 use salvo::writing::Json;
 
-use crate::api::config::{render_bad_request, render_internal_error};
 use crate::api::state::AppState;
 use crate::system_config;
+use crate::util::http::{render_bad_request, render_internal_error};
 
 async fn connection_for_service(
     service_id: &str,

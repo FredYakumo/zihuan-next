@@ -9,6 +9,8 @@ use tokio::task::block_in_place;
 use zihuan_core::data_refs::{MySqlConfig, RelationalDbConnection, SqliteConfig};
 use zihuan_core::error::{Error, Result};
 
+use crate::utils::format_db_timestamp;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QqChatAgentServiceToolQuota {
     pub id: i64,
@@ -188,8 +190,8 @@ fn map_tool_quota_mysql_row(row: MySqlRow) -> QqChatAgentServiceToolQuota {
         sender_id: row.get("sender_id"),
         tool_name: row.get("tool_name"),
         remaining_calls: row.get("remaining_calls"),
-        created_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("created_at")),
-        updated_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
+        created_at: format_db_timestamp(row.get::<NaiveDateTime, _>("created_at")),
+        updated_at: format_db_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
     }
 }
 
@@ -215,8 +217,4 @@ fn sqlite_pool(config: &Arc<SqliteConfig>) -> Result<&sqlx::sqlite::SqlitePool> 
     config.pool.as_ref().ok_or_else(|| {
         Error::ValidationError("tool-quota sqlite pool is not initialized".to_string())
     })
-}
-
-fn format_mysql_timestamp(value: NaiveDateTime) -> String {
-    value.format("%Y-%m-%d %H:%M:%S").to_string()
 }

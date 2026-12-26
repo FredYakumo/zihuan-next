@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::ims_bot_adapter::models::message::Message;
 use crate::model_inference::llm::TokenUsage;
 use crate::storage::LLMMessageSessionCacheRef;
+use crate::utils::time_utils::now_rfc3339;
 
 /// Which backend an agent's conversation context cache is actually using.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,10 +309,6 @@ pub fn check_turn_storage() -> crate::error::Result<()> {
 
 static QQ_CONTEXT_EMITTER: Lazy<RwLock<Option<Arc<dyn Fn(QqChatContextEvent) + Send + Sync>>>> =
     Lazy::new(|| RwLock::new(None));
-
-fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
-}
 
 /// Publish the conversation-context cache of one running QQ role agent so the API layer can
 /// enumerate its senders and read their context by `agent_id`.

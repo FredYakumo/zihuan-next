@@ -121,6 +121,47 @@ pub fn extract_string_field(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(ToOwned::to_owned)
 }
 
+pub fn optional_non_empty_string(value: Option<&str>) -> Option<String> {
+    value.map(str::trim).filter(|value| !value.is_empty()).map(ToOwned::to_owned)
+}
+
+pub fn contains_any(haystack: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|needle| haystack.contains(needle))
+}
+
+pub fn is_cjk(character: char) -> bool {
+    matches!(character, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}')
+}
+
+pub fn normalize_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn trim_lowercase(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+pub fn char_count(text: &str) -> usize {
+    text.chars().count()
+}
+
+pub fn data_url_base64_payload(value: &str) -> Option<&str> {
+    let (_, payload) = value.split_once(',')?;
+    value.contains(";base64,").then_some(payload)
+}
+
+pub fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn hex_decode(value: &str) -> Vec<u8> {
+    value
+        .as_bytes()
+        .chunks(2)
+        .filter_map(|chunk| u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok())
+        .collect()
+}
+
 /// Parses an `@`-mention segment from a character array, extracting a sequence of
 /// ASCII digits following the `@` sign. Returns the parsed digit string and the
 /// index after the mention, or `None` if the segment is not followed by valid

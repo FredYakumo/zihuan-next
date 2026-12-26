@@ -7,8 +7,9 @@ pub mod components;
 pub mod state;
 mod templates;
 
-use components::render_error;
 use state::AppState;
+
+use crate::util::render_error;
 
 #[handler]
 async fn authorize(req: &mut Request, depot: &mut Depot, res: &mut Response, ctrl: &mut FlowCtrl) {

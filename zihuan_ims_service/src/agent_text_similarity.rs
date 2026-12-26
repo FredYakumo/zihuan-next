@@ -5,6 +5,7 @@ use std::sync::Arc;
 use general_wheel_cpp::cosine_similarity;
 use zihuan_core::error::Result;
 use zihuan_core::model_inference::llm::embedding_base::EmbeddingBase;
+use zihuan_core::utils::string_utils::normalize_whitespace;
 
 const BM25_K1: f64 = 1.5;
 const BM25_B: f64 = 0.75;
@@ -52,7 +53,7 @@ pub fn rank_matches(
     embedding_model: Option<&Arc<dyn EmbeddingBase>>,
     config: HybridSimilarityConfig,
 ) -> Result<Vec<SimilarityMatch>> {
-    let normalized_query = normalize_text(query);
+    let normalized_query = normalize_whitespace(query);
     if normalized_query.is_empty() || candidates.is_empty() {
         return Ok(Vec::new());
     }
@@ -60,7 +61,7 @@ pub fn rank_matches(
     let prepared: Vec<_> = candidates
         .iter()
         .filter_map(|candidate| {
-            let normalized = normalize_text(&candidate.text);
+            let normalized = normalize_whitespace(&candidate.text);
             if normalized.is_empty() {
                 None
             } else {
@@ -151,10 +152,6 @@ fn finite_score(score: f64) -> f64 {
     }
 }
 
-pub fn normalize_text(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 pub fn token_overlap_ratio(left: &str, right: &str) -> f64 {
     let left_tokens = tokenize(left);
     let right_tokens = tokenize(right);
@@ -173,7 +170,7 @@ pub fn token_overlap_ratio(left: &str, right: &str) -> f64 {
 }
 
 fn tokenize(text: &str) -> Vec<String> {
-    let normalized = normalize_text(text).to_lowercase();
+    let normalized = normalize_whitespace(text).to_lowercase();
     if normalized.is_empty() {
         return Vec::new();
     }

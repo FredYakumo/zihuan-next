@@ -8,10 +8,11 @@ use std::time::Duration;
 use sqlx::Connection;
 
 use crate::installation::{
-    compose_bind_mount, detailed_connection_host, wait_for_tcp, yaml_quote,
-    DetailedComponentSource, DetailedSetupConfig,
+    compose_bind_mount, detailed_connection_host, wait_for_tcp, DetailedComponentSource,
+    DetailedSetupConfig,
 };
 use crate::orchestrator::config_factory;
+use crate::util::yaml_quote;
 use zihuan_core::storage::{ConnectionConfig, ConnectionKind, MysqlConnection, SqliteConnection};
 
 /// Startup budget for [`verify`]. Containers report a running state long before

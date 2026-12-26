@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use crate::utils::string_utils::optional_non_empty_string;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeaviateEnsureCollectionResult {
@@ -95,9 +96,9 @@ impl WeaviateRef {
     ) -> Result<Self> {
         let base_url = normalize_base_url(base_url.into())?;
         let class_name = normalize_class_name(class_name.into())?;
-        let username = normalize_owned_optional_string(username);
-        let password = normalize_owned_optional_string(password);
-        let api_key = normalize_owned_optional_string(api_key);
+        let username = optional_non_empty_string(username.as_deref());
+        let password = optional_non_empty_string(password.as_deref());
+        let api_key = optional_non_empty_string(api_key.as_deref());
         if username.is_some() != password.is_some() {
             return Err(Error::ValidationError(
                 "weaviate username and password must be supplied together".to_string(),
@@ -310,10 +311,6 @@ fn normalize_class_name(raw: String) -> Result<String> {
         return Err(Error::ValidationError("Weaviate class_name must not be empty".to_string()));
     }
     Ok(trimmed)
-}
-
-fn normalize_owned_optional_string(value: Option<String>) -> Option<String> {
-    value.map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
 }
 
 pub fn gql_escape(value: &str) -> String {

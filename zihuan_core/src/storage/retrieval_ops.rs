@@ -12,6 +12,7 @@ use crate::storage::{
     memory_object_id, search_images, AgentMemoryAccessContext, MemoryCategory, MemoryRecord,
     MemorySearchHit, RetrievalDatabase,
 };
+use crate::utils::string_utils::optional_non_empty_string;
 
 /// One image-persistence request, independent of the retrieval backend.
 pub struct ImagePersistenceRequest<'a> {
@@ -361,10 +362,6 @@ fn required_string(value: &str, key: &str) -> Result<String> {
         return Err(Error::ValidationError(format!("{key} must not be empty")));
     }
     Ok(value.to_string())
-}
-
-fn optional_non_empty_string(value: Option<&str>) -> Option<String> {
-    value.map(str::trim).filter(|value| !value.is_empty()).map(ToOwned::to_owned)
 }
 
 fn parse_media_source(value: Option<&str>) -> PersistedMediaSource {

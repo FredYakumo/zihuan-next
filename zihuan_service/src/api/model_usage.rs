@@ -3,7 +3,7 @@ use salvo::prelude::*;
 use salvo::writing::Json;
 use zihuan_core::model_inference::model_usage::load_usage_summaries;
 
-use crate::api::config::render_internal_error;
+use crate::util::http::render_internal_error;
 
 #[handler]
 pub async fn get_model_usage(req: &mut Request, res: &mut Response) {

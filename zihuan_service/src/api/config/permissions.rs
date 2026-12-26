@@ -4,9 +4,9 @@ use serde::Deserialize;
 use zihuan_core::error::Error;
 use zihuan_core::permission::{CreateEntryResult, CreateGroupResult, EntityType, PermissionEntry};
 
-use super::{
-    ok_response, render_bad_request, render_internal_error, render_not_found,
-    render_unprocessable_entity,
+use super::ok_response;
+use crate::util::http::{
+    render_bad_request, render_internal_error, render_not_found, render_unprocessable_entity,
 };
 
 #[derive(Deserialize)]

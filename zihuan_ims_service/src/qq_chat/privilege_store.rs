@@ -10,6 +10,8 @@ use tokio::task::block_in_place;
 use zihuan_core::data_refs::{MySqlConfig, RelationalDbConnection, SqliteConfig};
 use zihuan_core::error::{Error, Result};
 
+use crate::utils::{format_db_timestamp, parse_mysql_timestamp, parse_sqlite_timestamp};
+
 const AUTH_TTL_MINUTES: i64 = 5;
 const MAX_FAILED_ATTEMPTS: i32 = 2;
 
@@ -511,7 +513,7 @@ async fn verify_privilege_auth_mysql(
     .map_err(Error::Database)?;
 
     Ok(PrivilegeAuthStatus::Elevated {
-        until: format_mysql_timestamp(elevated_until),
+        until: format_db_timestamp(elevated_until),
         record,
     })
 }
@@ -681,13 +683,13 @@ fn map_privilege_auth_mysql_row(row: MySqlRow) -> QqChatAgentServicePrivilegeAut
         pending_args: parse_pending_args(row.get("pending_args_json")),
         snapshot_json: row.get("snapshot_json"),
         failed_attempts: row.get("failed_attempts"),
-        expires_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("expires_at")),
+        expires_at: format_db_timestamp(row.get::<NaiveDateTime, _>("expires_at")),
         elevated_until: row
             .get::<Option<NaiveDateTime>, _>("elevated_until")
-            .map(format_mysql_timestamp),
+            .map(format_db_timestamp),
         consumed: row.get::<i8, _>("consumed") != 0,
-        created_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("created_at")),
-        updated_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
+        created_at: format_db_timestamp(row.get::<NaiveDateTime, _>("created_at")),
+        updated_at: format_db_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
     }
 }
 
@@ -731,13 +733,13 @@ fn map_notification_card_mysql_row(row: MySqlRow) -> NotificationRecord {
         purpose: row.get("purpose"),
         auth_key: row.get("auth_key"),
         failed_attempts: row.get("failed_attempts"),
-        expires_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("expires_at")),
+        expires_at: format_db_timestamp(row.get::<NaiveDateTime, _>("expires_at")),
         elevated_until: row
             .get::<Option<NaiveDateTime>, _>("elevated_until")
-            .map(format_mysql_timestamp),
+            .map(format_db_timestamp),
         consumed: row.get::<i8, _>("consumed") != 0,
-        created_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("created_at")),
-        updated_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
+        created_at: format_db_timestamp(row.get::<NaiveDateTime, _>("created_at")),
+        updated_at: format_db_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
     }
 }
 
@@ -783,22 +785,4 @@ async fn delete_all_notifications_sqlite(config: &Arc<SqliteConfig>) -> Result<u
         .await
         .map_err(Error::Database)?;
     Ok(result.rows_affected())
-}
-
-fn format_mysql_timestamp(value: NaiveDateTime) -> String {
-    value.format("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-fn parse_mysql_timestamp(value: &str) -> Result<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-        .map_err(|err| Error::ValidationError(format!("invalid mysql timestamp '{value}': {err}")))
-}
-
-fn parse_sqlite_timestamp(value: &str) -> Result<chrono::DateTime<Local>> {
-    let naive = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").map_err(|err| {
-        Error::ValidationError(format!("invalid sqlite timestamp '{value}': {err}"))
-    })?;
-    Ok(chrono::TimeZone::from_local_datetime(&Local, &naive)
-        .single()
-        .ok_or_else(|| Error::ValidationError(format!("ambiguous sqlite timestamp '{value}'")))?)
 }

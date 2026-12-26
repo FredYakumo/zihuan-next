@@ -13,6 +13,7 @@ use crate::storage::memory::{
 };
 use crate::storage::{is_memory_expired, memory_object_id, MemoryCategory, PersonMemory};
 use crate::system_config::application_data_dir;
+use crate::utils::string_utils::trim_lowercase;
 
 pub struct LocalMemoryStore {
     directory: PathBuf,
@@ -193,7 +194,7 @@ impl LocalMemoryStore {
         top_n: usize,
     ) -> Result<Vec<MemorySearchHit>> {
         let directory = self.category_directory(category);
-        let query = query.map(normalize_search_query).filter(|query| !query.is_empty());
+        let query = query.map(trim_lowercase).filter(|query| !query.is_empty());
         let mut records = Vec::new();
         if !directory.exists() {
             return Ok(records);
@@ -427,9 +428,6 @@ fn record_effective_time(record: &MemoryRecord) -> &str {
     }
 }
 
-fn normalize_search_query(query: &str) -> String {
-    query.trim().to_lowercase()
-}
 fn matches_query(key: &str, value: &str, query: &str) -> bool {
     key.to_lowercase().contains(query) || value.to_lowercase().contains(query)
 }

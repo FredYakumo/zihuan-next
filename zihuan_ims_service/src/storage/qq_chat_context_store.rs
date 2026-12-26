@@ -5,6 +5,8 @@ use sqlx::Row;
 use zihuan_core::data_refs::RelationalDbConnection;
 use zihuan_core::error::Result;
 
+use crate::utils::sql_like_contains;
+
 /// Lightweight turn row for listings: no media, entries or reasoning payload. Also the wire
 /// shape of the data explorer's conversation finder listing.
 #[derive(Debug, Clone, Serialize)]
@@ -14,12 +16,6 @@ pub struct TurnSummary {
     pub user_text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assistant_text: Option<String>,
-}
-
-/// The `|` character is the LIKE escape, so it must be doubled before the wildcards.
-fn like_contains(value: &str) -> String {
-    let escaped = value.replace('|', "||").replace('%', "|%").replace('_', "|_");
-    format!("%{escaped}%")
 }
 
 /// One extra WHERE fragment plus the bind values it needs, shared by the page query and the count.
@@ -46,7 +42,7 @@ impl TurnFilter {
             });
         }
         let text = text_query.map(str::trim).filter(|value| !value.is_empty())?;
-        let pattern = like_contains(text);
+        let pattern = sql_like_contains(text);
         Some(Self {
             clause: " AND (user_text LIKE ? ESCAPE '|' OR assistant_text LIKE ? ESCAPE '|')"
                 .to_string(),

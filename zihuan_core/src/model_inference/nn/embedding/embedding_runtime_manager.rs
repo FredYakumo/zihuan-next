@@ -8,6 +8,7 @@ use crate::connection_manager::{RuntimeConnectionStatus, RuntimeInstanceInfo};
 use crate::error::{Error, Result};
 use crate::model_inference::llm::embedding_base::{EmbeddingBase, EmbeddingRuntimeInfo};
 use crate::qq_context::{TurnTraceContext, QQ_CONTEXT_STAGE_EMBEDDING};
+use crate::utils::string_utils::char_count;
 use chrono::Utc;
 use log::info;
 use serde_json::{json, Value};
@@ -30,10 +31,6 @@ fn next_stage_id() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(1);
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("embedding-stage-{seq}")
-}
-
-fn text_char_count(text: &str) -> usize {
-    text.chars().count()
 }
 
 fn preview_text(text: &str) -> String {
@@ -82,7 +79,7 @@ impl EmbeddingBase for LoggedEmbeddingModel {
             self.inner.get_model_name(),
             &self.inner.runtime_info(),
             &[text],
-            text_char_count(text),
+            char_count(text),
         );
         let vector = match self.inner.inference(text) {
             Ok(vector) => vector,
@@ -104,7 +101,7 @@ impl EmbeddingBase for LoggedEmbeddingModel {
             "[embedding_runtime] instance_id={} model={} input_count=1 input_chars={} preview=\"{}\" inference_ms={} shape=[{}]",
             self.instance_id,
             self.inner.get_model_name(),
-            text_char_count(text),
+            char_count(text),
             preview_text(text),
             elapsed.as_millis(),
             vector.len()
@@ -114,7 +111,7 @@ impl EmbeddingBase for LoggedEmbeddingModel {
 
     fn batch_inference(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let started = Instant::now();
-        let total_chars = texts.iter().map(|text| text_char_count(text)).sum::<usize>();
+        let total_chars = texts.iter().map(|text| char_count(text)).sum::<usize>();
         let inputs = texts.iter().map(String::as_str).collect::<Vec<_>>();
         let report = EmbeddingStageRun::start(
             &self.instance_id,
