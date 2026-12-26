@@ -1,3 +1,5 @@
+mod utils;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -14,6 +16,8 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 use tokio::time::timeout;
+
+use utils::path_text;
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 pub type HostHandler<'a> = dyn FnMut(&str, &Value) -> std::result::Result<Value, String> + 'a;
@@ -806,10 +810,6 @@ fn mark_prepared(path: &Path) {
     if let Ok(mut prepared) = PREPARED_PLUGINS.lock() {
         prepared.insert(path.to_path_buf());
     }
-}
-
-fn path_text(path: &Path) -> String {
-    path.display().to_string()
 }
 
 /// Runs one dependency install step, surfacing the installer's stderr on failure.
