@@ -9,6 +9,8 @@ use tokio::task::block_in_place;
 use zihuan_core::data_refs::{MySqlConfig, RelationalDbConnection, SqliteConfig};
 use zihuan_core::error::{Error, Result};
 
+use crate::utils::format_db_timestamp;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QqChatAgentServiceIgnoreRule {
     pub id: i64,
@@ -428,8 +430,8 @@ fn map_ignore_rule_mysql_row(row: MySqlRow) -> QqChatAgentServiceIgnoreRule {
         sender_id: row.get("sender_id"),
         group_id: row.get("group_id"),
         match_key: row.get("match_key"),
-        created_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("created_at")),
-        updated_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
+        created_at: format_db_timestamp(row.get::<NaiveDateTime, _>("created_at")),
+        updated_at: format_db_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
     }
 }
 
@@ -455,10 +457,6 @@ fn sqlite_pool(config: &Arc<SqliteConfig>) -> Result<&sqlx::sqlite::SqlitePool> 
     config.pool.as_ref().ok_or_else(|| {
         Error::ValidationError("ignore-rule sqlite pool is not initialized".to_string())
     })
-}
-
-fn format_mysql_timestamp(value: NaiveDateTime) -> String {
-    value.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 fn map_conflict_error(error: sqlx::Error) -> Error {

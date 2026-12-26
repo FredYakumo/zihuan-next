@@ -10,6 +10,8 @@ use tokio::task::block_in_place;
 use zihuan_core::data_refs::{MySqlConfig, RelationalDbConnection, SqliteConfig};
 use zihuan_core::error::{Error, Result};
 
+use crate::utils::{format_db_timestamp, parse_sqlite_timestamp_or_now};
+
 const SCOPE_DEFAULT: &str = "default";
 const SCOPE_GROUP: &str = "group";
 const SCOPE_USER: &str = "user";
@@ -378,7 +380,7 @@ async fn consume_message_rate_limit_sqlite_tx(
                  SET first_block_reply_sent = 1, updated_at = ? \
                  WHERE agent_id = ? AND sender_id = ? AND scope_type = ? AND scope_key = ? AND window_unit = ? AND window_size = ?",
             )
-            .bind(format_sqlite_timestamp(now))
+            .bind(format_db_timestamp(now))
             .bind(agent_id)
             .bind(sender_id)
             .bind(&resolved_limit.scope_type)
@@ -399,8 +401,8 @@ async fn consume_message_rate_limit_sqlite_tx(
     }
 
     let used_after = used_before + 1;
-    let now_text = format_sqlite_timestamp(now);
-    let window_started_at_text = format_sqlite_timestamp(window_started_at);
+    let now_text = format_db_timestamp(now);
+    let window_started_at_text = format_db_timestamp(window_started_at);
     sqlx::query(
         "INSERT INTO qq_chat_agent_service_message_rate_limit \
          (agent_id, sender_id, scope_type, scope_key, window_unit, window_size, window_started_at, used_calls, max_calls, unlimited, first_block_reply_sent, created_at, updated_at) \
@@ -530,7 +532,7 @@ fn map_message_rate_limit_bucket_sqlite(row: SqliteRow) -> MessageRateLimitBucke
     let window_started_at_text: String = row.get("window_started_at");
     MessageRateLimitBucket {
         used_calls: row.get("used_calls"),
-        window_started_at: parse_sqlite_timestamp(&window_started_at_text),
+        window_started_at: parse_sqlite_timestamp_or_now(&window_started_at_text),
         first_block_reply_sent: row.get::<i64, _>("first_block_reply_sent") != 0,
     }
 }
@@ -652,7 +654,7 @@ fn map_message_rate_limit_usage_mysql(row: MySqlRow) -> MessageRateLimitUsageRow
         used_calls: row.get("used_calls"),
         max_calls: row.get("max_calls"),
         unlimited: row.get::<i8, _>("unlimited") != 0,
-        updated_at: format_mysql_timestamp(row.get("updated_at")),
+        updated_at: format_db_timestamp(row.get("updated_at")),
     }
 }
 
@@ -692,17 +694,4 @@ fn sqlite_pool(config: &Arc<SqliteConfig>) -> Result<&sqlx::sqlite::SqlitePool> 
     config.pool.as_ref().ok_or_else(|| {
         Error::ValidationError("message-rate-limit sqlite pool is not initialized".to_string())
     })
-}
-
-fn format_mysql_timestamp(value: NaiveDateTime) -> String {
-    value.format("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-fn format_sqlite_timestamp(value: NaiveDateTime) -> String {
-    value.format("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-fn parse_sqlite_timestamp(value: &str) -> NaiveDateTime {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-        .unwrap_or_else(|_| Local::now().naive_local())
 }

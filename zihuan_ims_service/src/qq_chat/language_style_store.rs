@@ -9,6 +9,8 @@ use tokio::task::block_in_place;
 use zihuan_core::data_refs::{MySqlConfig, RelationalDbConnection, SqliteConfig};
 use zihuan_core::error::{Error, Result};
 
+use crate::utils::format_db_timestamp;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum LanguageStyleScope {
     Global,
@@ -255,9 +257,9 @@ fn map_language_style_mysql_row(row: MySqlRow) -> QqChatAgentServiceLanguageStyl
         style_prompt: row.get("style_prompt"),
         sample_count: row.get("sample_count"),
         learned_by_sender_id: row.get("learned_by_sender_id"),
-        learned_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("learned_at")),
-        created_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("created_at")),
-        updated_at: format_mysql_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
+        learned_at: format_db_timestamp(row.get::<NaiveDateTime, _>("learned_at")),
+        created_at: format_db_timestamp(row.get::<NaiveDateTime, _>("created_at")),
+        updated_at: format_db_timestamp(row.get::<NaiveDateTime, _>("updated_at")),
     }
 }
 
@@ -285,8 +287,4 @@ fn sqlite_pool(config: &Arc<SqliteConfig>) -> Result<&sqlx::sqlite::SqlitePool> 
     config.pool.as_ref().ok_or_else(|| {
         Error::ValidationError("language-style sqlite pool is not initialized".to_string())
     })
-}
-
-fn format_mysql_timestamp(value: NaiveDateTime) -> String {
-    value.format("%Y-%m-%d %H:%M:%S").to_string()
 }
