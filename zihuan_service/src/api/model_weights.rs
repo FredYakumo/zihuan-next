@@ -13,6 +13,8 @@ use uuid::Uuid;
 use zihuan_core::model_inference::nn::llm_registry::list_local_llm_models;
 use zihuan_core::system_config::model_download_endpoint;
 
+use crate::util::http::render_error;
+
 const TEXT_EMBEDDING_MODEL_DIR: &str = "models/text_embedding";
 const LLM_MODEL_DIR: &str = "models/llm";
 
@@ -707,9 +709,4 @@ pub async fn list_download_jobs(_req: &mut Request, res: &mut Response) {
     };
     jobs.sort_by(|a, b| b.id.cmp(&a.id));
     res.render(Json(serde_json::json!({ "jobs": jobs })));
-}
-
-fn render_error(res: &mut Response, status: StatusCode, error: String) {
-    res.status_code(status);
-    res.render(Json(serde_json::json!({ "error": error })));
 }

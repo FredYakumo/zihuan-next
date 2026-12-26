@@ -12,6 +12,7 @@ use zihuan_core::ims_bot_adapter::models::message::{PersistedMedia, PersistedMed
 use zihuan_core::model_inference::nn::llm_registry::list_local_llm_models as scan_local_llm_models;
 use zihuan_core::role::service_config::RoleServiceConfig;
 use zihuan_core::storage::{load_connections, ObjectStorageConfig};
+use zihuan_core::utils::path_utils::normalize_relative_path;
 
 use super::state::AppState;
 use super::ws::WsBroadcast;
@@ -258,7 +259,7 @@ async fn hot_reload_agents_for_saved_graph(
         }
     };
 
-    let normalized_saved_path = normalize_graph_path(saved_path);
+    let normalized_saved_path = normalize_relative_path(saved_path);
     let saved_workflow_name = workflow_set_name_from_path(&normalized_saved_path);
 
     for agent in agents
@@ -304,7 +305,7 @@ fn agent_uses_saved_graph(
         .any(|tool| match &tool.tool_type {
             AgentToolType::NodeGraph(config) => match config {
                 NodeGraphToolConfig::FilePath { path, .. } => {
-                    normalize_graph_path(path) == normalized_saved_path
+                    normalize_relative_path(path) == normalized_saved_path
                 }
                 NodeGraphToolConfig::WorkflowSet { name, .. } => {
                     saved_workflow_name.is_some_and(|workflow_name| workflow_name == name.trim())
@@ -315,10 +316,6 @@ fn agent_uses_saved_graph(
             AgentToolType::Plugin(_) => false,
             AgentToolType::Script(_) => false,
         })
-}
-
-fn normalize_graph_path(path: &str) -> String {
-    path.trim().replace('\\', "/").trim_start_matches("./").to_string()
 }
 
 fn workflow_set_name_from_path(path: &str) -> Option<&str> {

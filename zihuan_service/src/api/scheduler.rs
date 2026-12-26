@@ -9,7 +9,7 @@ use salvo::writing::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::api::config::{render_bad_request, render_internal_error};
+use crate::util::http::{render_bad_request, render_internal_error};
 
 /// Read-only diagnostics: the scheduler's registered jobs and the services whose job
 /// resources are currently online (`GET /api/scheduler/jobs`).

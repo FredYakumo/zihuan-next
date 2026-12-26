@@ -37,6 +37,7 @@ use zihuan_core::role::procedure::ProcedureContext;
 use zihuan_core::role::service_config::RoleServiceConfig;
 use zihuan_core::role::TransportSink;
 use zihuan_core::storage::ConnectionConfig;
+use zihuan_core::utils::time_utils::duration_to_millis;
 use zihuan_core::validation_error;
 use zihuan_core::workspace::{normalized_workspace_path, AskUserRequest};
 
@@ -48,6 +49,7 @@ use zihuan_workspace_service::task_tracking::{
 
 use crate::api::state::{RunningChatMessage, RunningChatToolCall, TaskStatus};
 use crate::api::ws::{ServerMessage, WsBroadcast};
+use crate::util::http::{render_bad_request, render_internal_error};
 use zihuan_service::role::RoleAgent;
 
 const CHAT_STREAM_MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -2111,10 +2113,6 @@ fn aggregate_assistant_usage(output_messages: &[LLMMessage]) -> Option<TokenUsag
         .and_then(|message| message.usage.clone())
 }
 
-fn duration_to_millis(duration: Duration) -> u64 {
-    duration.as_millis().try_into().unwrap_or(u64::MAX)
-}
-
 fn append_running_chat_message(
     messages: &mut Vec<ChatHistoryRecord>,
     session_id: &str,
@@ -2864,16 +2862,6 @@ fn delete_chat_session_file(session_id: &str) -> Result<()> {
     }
     delete_session_title(session_id)?;
     Ok(())
-}
-
-fn render_bad_request(res: &mut Response, message: String) {
-    res.status_code(StatusCode::BAD_REQUEST);
-    res.render(Json(json!({ "error": message })));
-}
-
-fn render_internal_error(res: &mut Response, err: impl ToString) {
-    res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-    res.render(Json(json!({ "error": err.to_string() })));
 }
 
 /// Internal entry into the same turn, task, history, approval and Procedure lifecycle as SSE.

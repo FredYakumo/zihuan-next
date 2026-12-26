@@ -2,7 +2,8 @@ use salvo::prelude::*;
 use salvo::writing::Json;
 use serde::Deserialize;
 
-use super::{ok_response, render_bad_request, render_internal_error};
+use super::ok_response;
+use crate::util::http::{render_bad_request, render_internal_error};
 
 /// Returns the list of registered commands from the in-memory CommandRegistry.
 #[handler]

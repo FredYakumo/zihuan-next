@@ -19,6 +19,8 @@ use zihuan_core::system_config::{
     MIN_CONTEXT_COMPACTION_PERCENT,
 };
 
+use crate::util::http::render_error;
+
 use dynamic_script_engine::{check_node_runtime, check_python_runtime};
 use zip::write::SimpleFileOptions;
 use zip::ZipArchive;
@@ -36,12 +38,8 @@ pub struct UpdateSystemDatabaseRequest {
 pub async fn get_system_database(res: &mut Response) {
     match task::spawn_blocking(zihuan_core::system_database::settings).await {
         Ok(Ok(settings)) => res.render(Json(settings)),
-        Ok(Err(error)) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Ok(Err(error)) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -49,9 +47,7 @@ pub async fn get_system_database(res: &mut Response) {
 pub async fn update_system_database(req: &mut Request, res: &mut Response) {
     let body: UpdateSystemDatabaseRequest = match req.parse_json().await {
         Ok(body) => body,
-        Err(error) => {
-            return render_settings_error(res, StatusCode::BAD_REQUEST, error.to_string())
-        }
+        Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error.to_string()),
     };
     match task::spawn_blocking(move || {
         zihuan_core::system_database::change(&body.connection_id, body.migrate)
@@ -59,10 +55,8 @@ pub async fn update_system_database(req: &mut Request, res: &mut Response) {
     .await
     {
         Ok(Ok(settings)) => res.render(Json(settings)),
-        Ok(Err(error)) => render_settings_error(res, StatusCode::BAD_REQUEST, error.to_string()),
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Ok(Err(error)) => render_error(res, StatusCode::BAD_REQUEST, error.to_string()),
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -198,9 +192,7 @@ pub async fn get_model_http_settings(_req: &mut Request, res: &mut Response, dep
         Ok(settings) => {
             res.render(Json(model_http_settings_response(settings.model_http_service, endpoint)))
         }
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -209,21 +201,19 @@ pub async fn update_model_http_settings(req: &mut Request, res: &mut Response, d
     let endpoint = depot.obtain::<String>().cloned().unwrap_or_default();
     let body: UpdateModelHttpSettingsRequest = match req.parse_json().await {
         Ok(body) => body,
-        Err(error) => {
-            return render_settings_error(res, StatusCode::BAD_REQUEST, error.to_string())
-        }
+        Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error.to_string()),
     };
     let llm_refs = match load_llm_refs() {
         Ok(items) => items,
         Err(error) => {
-            return render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
         }
     };
     let mut public_model_names = std::collections::HashSet::new();
     for config_id in &body.public_model_config_ids {
         let Some(llm_ref) = llm_refs.iter().find(|item| item.id == *config_id && item.enabled)
         else {
-            return render_settings_error(
+            return render_error(
                 res,
                 StatusCode::BAD_REQUEST,
                 format!("public model '{config_id}' is not an enabled chat model"),
@@ -232,14 +222,14 @@ pub async fn update_model_http_settings(req: &mut Request, res: &mut Response, d
         let (ModelRefSpec::ChatLlmLocal { llm } | ModelRefSpec::ChatLlmApi { llm }) =
             &llm_ref.model
         else {
-            return render_settings_error(
+            return render_error(
                 res,
                 StatusCode::BAD_REQUEST,
                 format!("public model '{}' is not a chat model", llm_ref.name),
             );
         };
         if !public_model_names.insert(llm_ref.name.clone()) {
-            return render_settings_error(
+            return render_error(
                 res,
                 StatusCode::BAD_REQUEST,
                 format!("public models must use unique configuration names: {}", llm_ref.name),
@@ -249,7 +239,7 @@ pub async fn update_model_http_settings(req: &mut Request, res: &mut Response, d
     let mut settings = match zihuan_core::system_config::load_global_settings() {
         Ok(settings) => settings,
         Err(error) => {
-            return render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
         }
     };
     settings.model_http_service.enabled = body.enabled;
@@ -258,9 +248,7 @@ pub async fn update_model_http_settings(req: &mut Request, res: &mut Response, d
         Ok(()) => {
             res.render(Json(model_http_settings_response(settings.model_http_service, endpoint)))
         }
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -270,9 +258,7 @@ pub async fn get_context_compaction_settings(_req: &mut Request, res: &mut Respo
         Ok(settings) => res.render(Json(ContextCompactionSettingsResponse {
             percent: settings.context_compaction_percent(),
         })),
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -280,12 +266,10 @@ pub async fn get_context_compaction_settings(_req: &mut Request, res: &mut Respo
 pub async fn update_context_compaction_settings(req: &mut Request, res: &mut Response) {
     let body: UpdateContextCompactionSettingsRequest = match req.parse_json().await {
         Ok(body) => body,
-        Err(error) => {
-            return render_settings_error(res, StatusCode::BAD_REQUEST, error.to_string())
-        }
+        Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error.to_string()),
     };
     if !(MIN_CONTEXT_COMPACTION_PERCENT..=MAX_CONTEXT_COMPACTION_PERCENT).contains(&body.percent) {
-        return render_settings_error(
+        return render_error(
             res,
             StatusCode::BAD_REQUEST,
             format!(
@@ -296,15 +280,13 @@ pub async fn update_context_compaction_settings(req: &mut Request, res: &mut Res
     let mut settings = match zihuan_core::system_config::load_global_settings() {
         Ok(settings) => settings,
         Err(error) => {
-            return render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
         }
     };
     settings.context_compaction_percent = body.percent;
     match zihuan_core::system_config::save_global_settings(&settings) {
         Ok(()) => res.render(Json(ContextCompactionSettingsResponse { percent: body.percent })),
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -312,12 +294,10 @@ pub async fn update_context_compaction_settings(req: &mut Request, res: &mut Res
 pub async fn create_model_http_api_key(req: &mut Request, res: &mut Response) {
     let body: CreateModelHttpApiKeyRequest = match req.parse_json().await {
         Ok(body) => body,
-        Err(error) => {
-            return render_settings_error(res, StatusCode::BAD_REQUEST, error.to_string())
-        }
+        Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error.to_string()),
     };
     if body.name.trim().is_empty() {
-        return render_settings_error(
+        return render_error(
             res,
             StatusCode::BAD_REQUEST,
             "API Key name must not be empty".to_string(),
@@ -326,7 +306,7 @@ pub async fn create_model_http_api_key(req: &mut Request, res: &mut Response) {
     let mut settings = match zihuan_core::system_config::load_global_settings() {
         Ok(settings) => settings,
         Err(error) => {
-            return render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
         }
     };
     let secret = format!("zhk_{}", Uuid::new_v4().simple());
@@ -347,9 +327,7 @@ pub async fn create_model_http_api_key(req: &mut Request, res: &mut Response) {
             key: model_http_key_response(&key),
             secret,
         })),
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -358,18 +336,16 @@ pub async fn update_model_http_api_key(req: &mut Request, res: &mut Response) {
     let id = req.param::<String>("id").unwrap_or_default();
     let body: UpdateModelHttpApiKeyRequest = match req.parse_json().await {
         Ok(body) => body,
-        Err(error) => {
-            return render_settings_error(res, StatusCode::BAD_REQUEST, error.to_string())
-        }
+        Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error.to_string()),
     };
     let mut settings = match zihuan_core::system_config::load_global_settings() {
         Ok(settings) => settings,
         Err(error) => {
-            return render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
         }
     };
     let Some(key) = settings.model_http_service.api_keys.iter_mut().find(|key| key.id == id) else {
-        return render_settings_error(res, StatusCode::NOT_FOUND, "API Key not found".to_string());
+        return render_error(res, StatusCode::NOT_FOUND, "API Key not found".to_string());
     };
     key.name = body.name.trim().to_string();
     key.expires_at = body.expires_at;
@@ -378,9 +354,7 @@ pub async fn update_model_http_api_key(req: &mut Request, res: &mut Response) {
     let response = model_http_key_response(key);
     match zihuan_core::system_config::save_global_settings(&settings) {
         Ok(()) => res.render(Json(response)),
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -390,25 +364,18 @@ pub async fn delete_model_http_api_key(req: &mut Request, res: &mut Response) {
     let mut settings = match zihuan_core::system_config::load_global_settings() {
         Ok(settings) => settings,
         Err(error) => {
-            return render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
         }
     };
     let before = settings.model_http_service.api_keys.len();
     settings.model_http_service.api_keys.retain(|key| key.id != id);
     if before == settings.model_http_service.api_keys.len() {
-        return render_settings_error(res, StatusCode::NOT_FOUND, "API Key not found".to_string());
+        return render_error(res, StatusCode::NOT_FOUND, "API Key not found".to_string());
     }
     match zihuan_core::system_config::save_global_settings(&settings) {
         Ok(()) => res.render(Json(serde_json::json!({ "ok": true }))),
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
-}
-
-fn render_settings_error(res: &mut Response, status: StatusCode, error: String) {
-    res.status_code(status);
-    res.render(Json(serde_json::json!({ "error": error })));
 }
 
 async fn python_runtime_response(config: PythonRuntimeConfig) -> PythonRuntimeResponse {
@@ -686,15 +653,13 @@ pub async fn get_model_download_settings(_req: &mut Request, res: &mut Response)
 pub async fn update_model_download_settings(req: &mut Request, res: &mut Response) {
     let body: UpdateModelDownloadSettingsRequest = match req.parse_json().await {
         Ok(body) => body,
-        Err(error) => {
-            return render_settings_error(res, StatusCode::BAD_REQUEST, error.to_string())
-        }
+        Err(error) => return render_error(res, StatusCode::BAD_REQUEST, error.to_string()),
     };
     let endpoint = body.endpoint.trim().trim_end_matches('/').to_string();
     if !(endpoint.starts_with("http://") || endpoint.starts_with("https://"))
         || endpoint.len() <= "https://".len()
     {
-        return render_settings_error(
+        return render_error(
             res,
             StatusCode::BAD_REQUEST,
             "下载站点需为 http(s) URL，例如 https://huggingface.co".to_string(),
@@ -718,9 +683,7 @@ pub async fn update_model_download_settings(req: &mut Request, res: &mut Respons
                 is_default,
             }))
         }
-        Err(error) => {
-            render_settings_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        }
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 

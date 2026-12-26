@@ -36,7 +36,7 @@ use zihuan_ims_service::qq_chat::{
     list_message_rate_limit_usage, reset_message_rate_limit_usage, TurnSummary,
 };
 
-use super::config::{render_bad_request, render_internal_error, render_not_found};
+use crate::util::http::{render_bad_request, render_internal_error, render_not_found};
 
 #[derive(Deserialize)]
 pub struct QqChatRateLimitUsageQuery {

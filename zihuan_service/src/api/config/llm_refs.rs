@@ -10,7 +10,8 @@ use zihuan_core::connection::utils::utilsdep_analyze::ConfigDependencyKind;
 use zihuan_core::model_inference::model_config::ModelRefSpec;
 use zihuan_core::model_inference::nn::embedding::embedding_runtime_manager::close_runtime_embedding_instances_for_config;
 
-use super::{now_rfc3339, render_bad_request, render_internal_error, render_not_found};
+use crate::util::http::{render_bad_request, render_internal_error, render_not_found};
+use zihuan_core::utils::time_utils::now_rfc3339;
 
 #[derive(Deserialize)]
 pub struct CreateLlmRefRequest {
