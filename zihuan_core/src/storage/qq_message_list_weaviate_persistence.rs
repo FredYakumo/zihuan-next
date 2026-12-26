@@ -6,6 +6,7 @@ use crate::error::{Error, Result};
 use crate::ims_bot_adapter::models::message::Message;
 use crate::model_inference::llm::embedding_base::EmbeddingBase;
 use crate::storage::weaviate_persistence::upsert_qq_message_list;
+use crate::utils::string_utils::optional_non_empty_string;
 use crate::weaviate::WeaviateRef;
 
 pub fn persist_qq_message_list(
@@ -50,8 +51,4 @@ fn required_string(value: &str, key: &str) -> Result<String> {
         return Err(Error::ValidationError(format!("{key} must not be empty")));
     }
     Ok(value.to_string())
-}
-
-fn optional_non_empty_string(value: Option<&str>) -> Option<String> {
-    value.map(str::trim).filter(|value| !value.is_empty()).map(ToOwned::to_owned)
 }

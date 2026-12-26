@@ -6,6 +6,7 @@ use crate::data_refs::RelationalDbConnection;
 use crate::error::Result;
 use crate::model_inference::llm::LLMMessage;
 use crate::qq_context::QqChatContextEvent;
+use crate::utils::time_utils::now_rfc3339_millis;
 
 macro_rules! database {
     ($connection:expr, |$pool:ident, $mysql:ident| $body:block) => {
@@ -107,10 +108,6 @@ pub struct ContextStep {
     pub output: Option<Value>,
 }
 
-fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
 fn stamp(value: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|value| {
@@ -159,7 +156,7 @@ async fn record_event_inner(
     event: &QqChatContextEvent,
 ) -> Result<()> {
     let (agent_id, sender_id, turn_id) = event_identity(event);
-    let updated_at = now();
+    let updated_at = now_rfc3339_millis();
     match event {
         QqChatContextEvent::TurnStarted {
             sender_name,
@@ -550,9 +547,9 @@ async fn recover_inner(connection: &RelationalDbConnection, agent: &str) -> Resu
     database!(connection, |pool, _mysql| {
         let mut transaction = pool.begin().await?;
         sqlx::query("UPDATE qq_chat_context_step SET status = 'interrupted', finished_at = ?, revision = revision + 1 WHERE status = 'running' AND turn_id IN (SELECT turn_id FROM qq_chat_context_turn WHERE agent_id = ?)")
-            .bind(now()).bind(agent).execute(&mut *transaction).await?;
+            .bind(now_rfc3339_millis()).bind(agent).execute(&mut *transaction).await?;
         sqlx::query("UPDATE qq_chat_context_turn SET status = 'interrupted', finished = 1, updated_at = ? WHERE agent_id = ? AND status = 'running'")
-            .bind(now()).bind(agent).execute(&mut *transaction).await?;
+            .bind(now_rfc3339_millis()).bind(agent).execute(&mut *transaction).await?;
         transaction.commit().await?;
     });
     Ok(())
@@ -596,9 +593,9 @@ async fn fail_unfinished_inner(
     database!(connection, |pool, _mysql| {
         let mut transaction = pool.begin().await?;
         sqlx::query("UPDATE qq_chat_context_turn SET status = 'failed', finished = 1, updated_at = ? WHERE agent_id = ? AND sender_id = ? AND turn_id = ? AND status = 'running'")
-            .bind(now()).bind(agent).bind(sender).bind(turn).execute(&mut *transaction).await?;
+            .bind(now_rfc3339_millis()).bind(agent).bind(sender).bind(turn).execute(&mut *transaction).await?;
         sqlx::query("UPDATE qq_chat_context_step SET status = 'interrupted', finished_at = ?, revision = revision + 1 WHERE turn_id = ? AND status = 'running' AND EXISTS (SELECT 1 FROM qq_chat_context_turn WHERE turn_id = ? AND agent_id = ? AND sender_id = ? AND finished = 1)")
-            .bind(now()).bind(turn).bind(turn).bind(agent).bind(sender).execute(&mut *transaction).await?;
+            .bind(now_rfc3339_millis()).bind(turn).bind(turn).bind(agent).bind(sender).execute(&mut *transaction).await?;
         transaction.commit().await?;
     });
     Ok(())

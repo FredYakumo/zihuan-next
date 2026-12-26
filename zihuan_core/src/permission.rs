@@ -14,6 +14,7 @@ use sqlx::Row;
 
 use crate::error::{Error, Result};
 use crate::system_database::{with_database, SystemDatabase};
+use crate::utils::time_utils::now_rfc3339;
 
 pub const DEFAULT_GROUP: &str = "default";
 
@@ -112,10 +113,6 @@ pub enum CreateGroupResult {
 pub enum CreateEntryResult {
     Created(PermissionEntry),
     Conflict(PermissionEntry),
-}
-
-fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
 }
 
 fn default_group(mysql: bool) -> &'static str {
