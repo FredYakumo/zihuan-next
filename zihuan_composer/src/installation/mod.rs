@@ -20,6 +20,7 @@ use zihuan_core::retrieval::RetrievalSchema;
 use zihuan_core::storage::{ConnectionConfig, ConnectionKind};
 
 use crate::orchestrator::config_factory;
+use crate::util::{shell_quote, yaml_quote};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -590,14 +591,6 @@ fn docker_data_directory_command(config: &DetailedSetupConfig) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!("mkdir -p -- {data_dirs}")
-}
-
-pub(crate) fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\\"'\\\"'"))
-}
-
-pub(crate) fn yaml_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
 }
 
 pub(crate) fn compose_bind_mount(data_dir: &str, container_path: &str) -> String {

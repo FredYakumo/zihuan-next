@@ -11,6 +11,7 @@ mod orchestrator;
 mod self_install;
 mod storage;
 pub mod tui;
+mod util;
 
 #[cfg(test)]
 mod tests;

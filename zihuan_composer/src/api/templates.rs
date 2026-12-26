@@ -3,6 +3,7 @@ use serde_json::json;
 
 use crate::installation::capability;
 use crate::orchestrator::detect_environment;
+use crate::util::render_error;
 
 #[handler]
 pub async fn template(req: &mut Request, res: &mut Response) {
@@ -20,11 +21,7 @@ pub async fn template(req: &mut Request, res: &mut Response) {
     ]
     .contains(&kind.as_str())
     {
-        return super::components::render_error(
-            res,
-            StatusCode::BAD_REQUEST,
-            "未知组件类型".into(),
-        );
+        return render_error(res, StatusCode::BAD_REQUEST, "未知组件类型".into());
     }
     let environment = detect_environment().await;
     let methods = capability::methods_for(&kind, &environment);
@@ -70,10 +67,6 @@ pub async fn template(req: &mut Request, res: &mut Response) {
             "install_method": install_method,
             "embedded_version": crate::embedded_next_version()
         }))),
-        Err(error) => super::components::render_error(
-            res,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            error.to_string(),
-        ),
+        Err(error) => render_error(res, StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }

@@ -11,6 +11,7 @@ use crate::api::state::AppState;
 use crate::installation::{generate_detailed_install_command, DetailedSetupConfig};
 use crate::orchestrator::{emit_progress, SetupOrchestrator};
 use crate::storage;
+use crate::util::render_error;
 use zihuan_core::storage::ConnectionConfig;
 
 mod special_installers;
@@ -224,11 +225,6 @@ elif command -v pacman >/dev/null 2>&1; then\n  sudo pacman -Rns --noconfirm {pa
 else\n  echo 'No supported package manager was found. Remove {component_type} manually.'\n\
 fi"
     ))
-}
-
-pub(crate) fn render_error(res: &mut Response, status: StatusCode, error: String) {
-    res.status_code(status);
-    res.render(Json(serde_json::json!({ "error": error })));
 }
 
 #[handler]

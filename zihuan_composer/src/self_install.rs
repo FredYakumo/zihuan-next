@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::api::components::{
-    component_from_request, render_error, save_component_record, ComponentRecord,
-    InstallComponentRequest,
+    component_from_request, save_component_record, ComponentRecord, InstallComponentRequest,
 };
 use crate::api::state::AppState;
 use crate::orchestrator::emit_progress;
+use crate::util::render_error;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct NativeRuntime {
@@ -295,9 +295,9 @@ fn native_install_command(
     } else {
         version
     };
-    let source_quoted = crate::installation::shell_quote(source);
-    let version_quoted = crate::installation::shell_quote(version);
-    let host_quoted = crate::installation::shell_quote(host);
+    let source_quoted = crate::util::shell_quote(source);
+    let version_quoted = crate::util::shell_quote(version);
+    let host_quoted = crate::util::shell_quote(host);
     let (archive, extract) = if source.ends_with(".zip") {
         ("release.zip", "unzip -o release.zip")
     } else if source.ends_with(".tar.gz") {

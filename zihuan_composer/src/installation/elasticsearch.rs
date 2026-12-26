@@ -6,11 +6,11 @@
 use std::time::Duration;
 
 use crate::installation::{
-    access_endpoint, compose_bind_mount, endpoint_host_port, wait_for_tcp, yaml_quote,
-    DetailedComponentSource, DetailedSearchAuthMethod, DetailedSearchSetupConfig,
-    DetailedSetupConfig, RETRIEVAL_SCHEMAS,
+    access_endpoint, compose_bind_mount, endpoint_host_port, wait_for_tcp, DetailedComponentSource,
+    DetailedSearchAuthMethod, DetailedSearchSetupConfig, DetailedSetupConfig, RETRIEVAL_SCHEMAS,
 };
 use crate::orchestrator::config_factory;
+use crate::util::yaml_quote;
 use zihuan_core::retrieval::RetrievalSchema;
 use zihuan_core::storage::{
     ensure_elasticsearch_index, ConnectionAuthMethod, ConnectionConfig, ConnectionKind,
