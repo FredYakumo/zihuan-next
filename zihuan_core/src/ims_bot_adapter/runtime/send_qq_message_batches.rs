@@ -387,14 +387,6 @@ pub fn send_qq_message_batches(
     )
 }
 
-pub fn message_ids_from_results(results: &[SendBatchResult]) -> Vec<String> {
-    results.iter().map(|result| result.message_id.clone()).collect()
-}
-
-pub fn actual_sends_all_successful(results: &[SendBatchResult]) -> bool {
-    results.iter().filter(|result| !result.skipped).all(|result| result.success)
-}
-
 pub fn build_send_summary(
     target_type: &str,
     target_id: &str,

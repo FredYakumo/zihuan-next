@@ -1,11 +1,13 @@
 use crate::error::{Error, Result};
 use crate::ims_bot_adapter::models::message::{ImageMessage, Message};
 use crate::ims_bot_adapter::runtime::adapter::SharedBotAdapter;
+use crate::ims_bot_adapter::runtime::utils::base64_file_url;
 use crate::storage::S3Ref;
 use crate::url_utils::{
     content_type_from_url, image_content_type_from_bytes, image_extension_for_content_type,
     supported_image_content_type,
 };
+use crate::utils::string_utils::data_url_base64_payload;
 use base64::Engine;
 use log::{info, warn};
 use percent_encoding::percent_decode_str;
@@ -313,15 +315,11 @@ fn outbound_payload_from_bytes(
 
     Ok(OutboundImagePayload {
         byte_len: bytes.len(),
-        base64_file: bytes_to_base64_file(bytes),
+        base64_file: base64_file_url(bytes),
         file_name,
         mime_type,
         source,
     })
-}
-
-fn bytes_to_base64_file(bytes: Vec<u8>) -> String {
-    format!("base64://{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 fn outbound_image_file_name(image: &ImageMessage, mime_type: &str) -> String {
@@ -554,11 +552,6 @@ async fn download_remote_bytes(url: &str) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     Ok(Some(response.bytes().await?.to_vec()))
-}
-
-fn data_url_base64_payload(value: &str) -> Option<&str> {
-    let (_, payload) = value.split_once(',')?;
-    value.contains(";base64,").then_some(payload)
 }
 
 fn block_on_async<F>(future: F) -> F::Output

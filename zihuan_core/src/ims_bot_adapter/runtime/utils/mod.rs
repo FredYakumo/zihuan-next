@@ -1,4 +1,7 @@
+use base64::Engine;
+
 use crate::ims_bot_adapter::runtime::models::message::Message;
+use crate::ims_bot_adapter::runtime::send_qq_message_batches::SendBatchResult;
 
 #[macro_export]
 macro_rules! sender_display_name {
@@ -53,4 +56,16 @@ pub fn messages_have_effective_content(messages: &[Message], depth: usize) -> bo
     }
 
     false
+}
+
+pub fn base64_file_url(bytes: Vec<u8>) -> String {
+    format!("base64://{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+pub fn message_ids_from_results(results: &[SendBatchResult]) -> Vec<String> {
+    results.iter().map(|result| result.message_id.clone()).collect()
+}
+
+pub fn actual_sends_all_successful(results: &[SendBatchResult]) -> bool {
+    results.iter().filter(|result| !result.skipped).all(|result| result.success)
 }

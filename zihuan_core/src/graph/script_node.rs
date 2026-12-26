@@ -1310,9 +1310,9 @@ pub fn dispatch_script_host_call(
                             &adapter, target_type, &target_id, &batches, delay_millis, "[ScriptNode]",
                         );
             Ok(json!({
-                "success": crate::ims_bot_adapter::runtime::send_qq_message_batches::actual_sends_all_successful(&results),
+                "success": crate::ims_bot_adapter::runtime::utils::actual_sends_all_successful(&results),
                 "summary": crate::ims_bot_adapter::runtime::send_qq_message_batches::build_send_summary(target_type, &target_id, &results),
-                "message_ids": crate::ims_bot_adapter::runtime::send_qq_message_batches::message_ids_from_results(&results),
+                "message_ids": crate::ims_bot_adapter::runtime::utils::message_ids_from_results(&results),
             }))
         }
         "bot.extract_messages" => {
