@@ -194,9 +194,7 @@ impl MessageRateLimitStore {
             None => self.list_memory(now),
         };
         rows.sort_by(|a, b| {
-            b.updated_at
-                .cmp(&a.updated_at)
-                .then_with(|| a.sender_id.cmp(&b.sender_id))
+            b.updated_at.cmp(&a.updated_at).then_with(|| a.sender_id.cmp(&b.sender_id))
         });
         Ok(rows)
     }
@@ -260,10 +258,7 @@ impl MessageRateLimitStore {
     fn list_memory(&self, now: i64) -> Vec<MessageRateLimitUsageRow> {
         let mut buckets = self.memory_buckets.lock().unwrap();
         buckets.retain(|_, bucket| now - bucket.window_started_at < bucket.window_seconds);
-        buckets
-            .iter()
-            .map(|(key, bucket)| usage_row(key, bucket))
-            .collect()
+        buckets.iter().map(|(key, bucket)| usage_row(key, bucket)).collect()
     }
 
     async fn list_redis(
@@ -392,12 +387,7 @@ fn bucket_key(
         sender_id: sender_id.to_string(),
         scope_type: resolved_limit.scope_type.clone(),
         scope_key: resolved_limit.scope_key.clone(),
-        window_unit: resolved_limit
-            .rule
-            .window_unit
-            .expect("sanitized rule")
-            .as_str()
-            .to_string(),
+        window_unit: resolved_limit.rule.window_unit.expect("sanitized rule").as_str().to_string(),
         window_size: resolved_limit.rule.window_size,
     }
 }
