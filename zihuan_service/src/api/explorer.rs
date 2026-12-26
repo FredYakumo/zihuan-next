@@ -32,9 +32,7 @@ use zihuan_core::storage::{
     AgentMemoryAccessContext, ConnectionKind, MemoryRecord, MemorySearchHit, ObjectStorageConfig,
     RetrievalDatabase, RetrievalSchema,
 };
-use zihuan_ims_service::qq_chat::{
-    list_message_rate_limit_usage, reset_message_rate_limit_usage, TurnSummary,
-};
+use zihuan_ims_service::qq_chat::{message_rate_limit_store, TurnSummary};
 
 use crate::util::http::{render_bad_request, render_internal_error, render_not_found};
 
@@ -248,11 +246,13 @@ pub async fn query_qq_chat_rate_limit_usage(
         return render_bad_request(res, "agent_id is required".into());
     }
 
-    let connection = match resolve_agent_rdb_connection(agent_id).await {
-        Ok(connection) => connection,
-        Err(err) => return render_internal_error(res, err),
+    let Some(store) = message_rate_limit_store(agent_id) else {
+        return render_bad_request(
+            res,
+            "Service is not running; no live rate-limit usage is available".into(),
+        );
     };
-    match list_message_rate_limit_usage(&connection, agent_id).await {
+    match store.list().await {
         Ok(items) => res.render(Json(json!({ "items": items }))),
         Err(err) => render_internal_error(res, err),
     }
@@ -274,11 +274,13 @@ pub async fn reset_qq_chat_rate_limit_usage(
         return render_bad_request(res, "agent_id and sender_id are required".into());
     }
 
-    let connection = match resolve_agent_rdb_connection(agent_id).await {
-        Ok(connection) => connection,
-        Err(err) => return render_internal_error(res, err),
+    let Some(store) = message_rate_limit_store(agent_id) else {
+        return render_bad_request(
+            res,
+            "Service is not running; no live rate-limit usage is available".into(),
+        );
     };
-    match reset_message_rate_limit_usage(&connection, agent_id, sender_id).await {
+    match store.reset(sender_id).await {
         Ok(deleted) => res.render(Json(json!({ "ok": true, "deleted": deleted }))),
         Err(err) => render_internal_error(res, err),
     }

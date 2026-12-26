@@ -22,6 +22,7 @@ use zihuan_core::task_context::AgentTaskRuntime;
 use crate::qq_chat::language_style_store::QqChatAgentServiceLanguageStyle;
 use crate::qq_chat::model::reply::QqChatServiceReplyBatchBuilder;
 use crate::qq_chat::tool_quota::{QqChatToolQuotaContext, SessionToolQuotaState};
+use crate::storage::message_rate_limit_store::MessageRateLimitStore;
 
 /// Runtime context assembled per-turn for the QQ chat agent service.
 pub(crate) struct QqChatAgentServiceContext<'a> {
@@ -89,6 +90,7 @@ pub struct QqChatAgentServiceRuntimeConfig {
     pub session_state_store: Arc<Mutex<QqChatSessionState>>,
     pub task_runtime: Option<Arc<dyn AgentTaskRuntime>>,
     pub tool_quota_session_state: Arc<Mutex<SessionToolQuotaState>>,
+    pub message_rate_limit: Arc<MessageRateLimitStore>,
     pub public_model_names: Vec<String>,
     pub permission_group: String,
     pub entity_type: EntityType,

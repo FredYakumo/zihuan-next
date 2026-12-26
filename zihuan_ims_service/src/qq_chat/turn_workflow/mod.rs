@@ -176,7 +176,6 @@ fn selected_turn_llm<'a>(
 /// (user/group/default), its window and quota, and how much of it this message used.
 fn rate_limit_stage_detail(result: Option<&MessageRateLimitCheckResult>) -> serde_json::Value {
     let Some(result) = result else {
-        // No relational database: the runtime skips rate limiting entirely for this turn.
         return serde_json::json!({ "configured": false, "unlimited": true });
     };
     let rule = result.resolved_limit.as_ref().map(|resolved| &resolved.rule);

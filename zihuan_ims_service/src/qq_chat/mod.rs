@@ -44,7 +44,8 @@ use crate::procedure::utils::reply_plan::build_reply_batch_builder as build_unif
 use crate::qq_session_state::QqChatSessionState;
 use crate::role_config::{public_model_display_names, QqChatRoleServiceConfig};
 pub use crate::storage::message_rate_limit_store::{
-    list_message_rate_limit_usage, reset_message_rate_limit_usage,
+    message_rate_limit_store, register_message_rate_limit_store,
+    unregister_message_rate_limit_store, MessageRateLimitStore,
 };
 pub use crate::storage::qq_chat_context_store::{
     delete_turn as delete_archived_context_turn, query_turns as query_archived_context_turns,
@@ -367,6 +368,7 @@ pub async fn spawn(
         }
     };
     let redis_ref = resolve_inbox_redis_ref(&connections)?;
+    let message_rate_limit = Arc::new(MessageRateLimitStore::new(&agent.id, redis_ref.clone()));
     let retrieval_store = resolve_retrieval_store(&config, &connections);
     let tool_definitions = build_enabled_tool_definitions(&agent.tools)?;
     let tokenizer_segmenter = resolve_tokenizer_segmenter(&config, &connections);
@@ -500,6 +502,7 @@ pub async fn spawn(
         session_state_store: Arc::new(Mutex::new(QqChatSessionState::default())),
         task_runtime,
         tool_quota_session_state: Arc::new(Mutex::new(SessionToolQuotaState::default())),
+        message_rate_limit,
         public_model_names,
         permission_group,
         entity_type,
@@ -541,6 +544,7 @@ pub async fn spawn(
         }
     }
     let shutdown = InboxShutdown(inbox.clone());
+    register_message_rate_limit_store(&agent.id, Arc::clone(&service.config.message_rate_limit));
 
     let agent_name = agent.name.clone();
     let adapter_for_cleanup = adapter.clone();

@@ -19,11 +19,6 @@ pub(crate) fn parse_sqlite_timestamp(value: &str) -> Result<chrono::DateTime<Loc
         .ok_or_else(|| Error::ValidationError(format!("ambiguous sqlite timestamp '{value}'")))
 }
 
-pub(crate) fn parse_sqlite_timestamp_or_now(value: &str) -> NaiveDateTime {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-        .unwrap_or_else(|_| Local::now().naive_local())
-}
-
 pub(crate) fn sql_like_contains(value: &str) -> String {
     let escaped = value.replace('|', "||").replace('%', "|%").replace('_', "|_");
     format!("%{escaped}%")
