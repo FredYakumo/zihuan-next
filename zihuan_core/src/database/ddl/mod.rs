@@ -21,10 +21,6 @@ pub const MYSQL_TABLES: &[(&str, &[&str])] = &[
     (qq_chat::ignore_rule::MYSQL_DDL, qq_chat::ignore_rule::MYSQL_INDEXES),
     (qq_chat::privilege_auth::MYSQL_DDL, qq_chat::privilege_auth::MYSQL_INDEXES),
     (qq_chat::language_style::MYSQL_DDL, qq_chat::language_style::MYSQL_INDEXES),
-    (
-        qq_chat::message_rate_limit::MYSQL_DDL,
-        qq_chat::message_rate_limit::MYSQL_INDEXES,
-    ),
     (qq_chat::tool_quota::MYSQL_DDL, qq_chat::tool_quota::MYSQL_INDEXES),
     (scheduled_task::MYSQL_DDL, scheduled_task::MYSQL_INDEXES),
     (task_entry::MYSQL_DDL, task_entry::MYSQL_INDEXES),
@@ -44,10 +40,6 @@ pub const SQLITE_TABLES: &[(&str, &[&str])] = &[
     (qq_chat::ignore_rule::SQLITE_DDL, qq_chat::ignore_rule::SQLITE_INDEXES),
     (qq_chat::privilege_auth::SQLITE_DDL, qq_chat::privilege_auth::SQLITE_INDEXES),
     (qq_chat::language_style::SQLITE_DDL, qq_chat::language_style::SQLITE_INDEXES),
-    (
-        qq_chat::message_rate_limit::SQLITE_DDL,
-        qq_chat::message_rate_limit::SQLITE_INDEXES,
-    ),
     (qq_chat::tool_quota::SQLITE_DDL, qq_chat::tool_quota::SQLITE_INDEXES),
     (scheduled_task::SQLITE_DDL, scheduled_task::SQLITE_INDEXES),
     (task_entry::SQLITE_DDL, task_entry::SQLITE_INDEXES),

@@ -8,7 +8,6 @@
 mod context_turn;
 mod message_record;
 mod privilege_auth;
-mod rate_limit;
 
 use sqlx::mysql::MySqlConnection;
 use sqlx::sqlite::SqliteConnection;
@@ -18,7 +17,6 @@ use crate::error::Result;
 /// Runs every MySQL schema/data migration, in order, after the base DDL is ensured.
 pub(crate) async fn run_mysql(conn: &mut MySqlConnection) -> Result<()> {
     privilege_auth::ensure_columns_mysql(conn).await?;
-    rate_limit::ensure_schema_mysql(conn).await?;
     context_turn::ensure_columns_mysql(conn).await?;
     message_record::ensure_columns_mysql(conn).await?;
     Ok(())
@@ -27,7 +25,6 @@ pub(crate) async fn run_mysql(conn: &mut MySqlConnection) -> Result<()> {
 /// Runs every SQLite schema/data migration, in order, after the base DDL is ensured.
 pub(crate) async fn run_sqlite(conn: &mut SqliteConnection) -> Result<()> {
     privilege_auth::ensure_columns_sqlite(conn).await?;
-    rate_limit::ensure_schema_sqlite(conn).await?;
     context_turn::ensure_columns_sqlite(conn).await?;
     message_record::ensure_columns_sqlite(conn).await?;
     Ok(())
