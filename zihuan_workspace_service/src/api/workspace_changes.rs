@@ -36,6 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::util::render_internal_error;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -43,6 +44,7 @@ use similar::{ChangeTag, TextDiff};
 use uuid::Uuid;
 use zihuan_core::error::{Error, Result};
 use zihuan_core::system_config::app_data_dir;
+use zihuan_core::utils::string_utils::{hex_decode, hex_encode};
 
 const CHANGE_DIR_NAME: &str = "workspace_changes";
 
@@ -769,16 +771,6 @@ fn snapshot_files(items: &[PathSnapshot]) -> BTreeMap<String, String> {
     }
     files
 }
-fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-fn hex_decode(value: &str) -> Vec<u8> {
-    value
-        .as_bytes()
-        .chunks(2)
-        .filter_map(|chunk| u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok())
-        .collect()
-}
 
 fn restore(snapshot: &PathSnapshot) -> Result<()> {
     let path = PathBuf::from(&snapshot.path);
@@ -876,9 +868,4 @@ fn load_session(session_id: &str) -> Result<()> {
     }
     all.insert(session_id.to_string(), items);
     Ok(())
-}
-
-fn render_internal_error(res: &mut Response, err: impl ToString) {
-    res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-    res.render(Json(json!({ "error": err.to_string() })));
 }

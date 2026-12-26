@@ -6,6 +6,7 @@
 
 use std::fs;
 
+use crate::util::render_error;
 use crate::workspace_agent_service::{agents_md_candidates, AgentsMdCandidate, AgentsMdLocation};
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -131,9 +132,4 @@ fn resolve_candidate(key: &str, workspace_path: Option<&str>) -> Option<AgentsMd
     agents_md_candidates(workspace_path)
         .into_iter()
         .find(|candidate| candidate.location == location)
-}
-
-fn render_error(res: &mut Response, status: StatusCode, message: String) {
-    res.status_code(status);
-    res.render(Json(json!({ "error": message })));
 }
