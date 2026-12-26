@@ -8,6 +8,7 @@ use crate::url_utils::pct_encode;
 use log::{debug, warn};
 use redis::aio::Connection;
 use redis::AsyncCommands;
+use redis::FromRedisValue;
 use reqwest::Url;
 use tokio::sync::Mutex as TokioMutex;
 
@@ -142,6 +143,49 @@ pub async fn blpop_value(
     timeout_secs: usize,
 ) -> Result<Option<(String, String)>> {
     redis_with_retry!("BLPOP", key, redis_ref, |conn| conn.blpop(key, timeout_secs as f64))
+}
+
+pub async fn eval_script<T: FromRedisValue>(
+    redis_ref: &Arc<RedisConfig>,
+    key: &str,
+    script: &str,
+    args: &[&str],
+) -> Result<T> {
+    let script = redis::Script::new(script);
+    let mut invocation = script.key(key);
+    for arg in args {
+        invocation.arg(arg);
+    }
+    redis_with_retry!("EVALSHA", key, redis_ref, |conn| invocation.invoke_async(conn))
+}
+
+pub async fn scan_keys(redis_ref: &Arc<RedisConfig>, pattern: &str) -> Result<Vec<String>> {
+    let mut keys: Vec<String> =
+        redis_with_retry!("SCAN", pattern, redis_ref, |conn| scan_keys_on(conn, pattern))?;
+    keys.sort();
+    keys.dedup();
+    Ok(keys)
+}
+
+async fn scan_keys_on(conn: &mut Connection, pattern: &str) -> Result<Vec<String>> {
+    let mut cursor = 0u64;
+    let mut keys = Vec::new();
+    loop {
+        let (next_cursor, batch): (u64, Vec<String>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg(pattern)
+            .arg("COUNT")
+            .arg(1000)
+            .query_async(conn)
+            .await
+            .map_err(Error::from)?;
+        keys.extend(batch);
+        if next_cursor == 0 {
+            return Ok(keys);
+        }
+        cursor = next_cursor;
+    }
 }
 
 pub struct RedisBlockingPopConnection {
