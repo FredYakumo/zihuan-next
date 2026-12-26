@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use log::warn;
-use serde_json::Value;
 
 use zihuan_core::agent::tools::{
     consume_tool_progress_notification, current_task_progress_message,
@@ -187,26 +186,6 @@ pub(crate) fn sanitize_positive_limit(
 ) -> usize {
     let limit = value.unwrap_or(default_limit);
     limit.clamp(1, max_limit) as usize
-}
-
-pub(crate) fn optional_bool_argument(arguments: &Value, key: &str) -> Option<bool> {
-    arguments.get(key).and_then(Value::as_bool)
-}
-
-pub(crate) fn optional_string_list_argument(arguments: &Value, key: &str) -> Option<Vec<String>> {
-    let values = arguments.get(key)?.as_array()?;
-    let items = values
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-        .collect::<Vec<_>>();
-    Some(items)
-}
-
-pub(crate) fn extract_string_field(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(ToOwned::to_owned)
 }
 
 /// Extracts a `Vec<String>` from a graph output map, validating both the outer

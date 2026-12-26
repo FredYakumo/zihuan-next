@@ -10,6 +10,7 @@ use super::agent_text_similarity::{
 use zihuan_core::model_inference::llm::embedding_base::EmbeddingBase;
 use zihuan_core::model_inference::llm::InferenceParam;
 use zihuan_core::model_inference::llm::{LLMMessage, MessageRole};
+use zihuan_core::utils::string_utils::contains_any;
 
 const LOG_PREFIX: &str = "[QqChatAgentService]";
 const CLASSIFY_INTENT_PROMPT: &str = r#"You are a message intent classifier. You must output exactly one of the 9 labels below, and nothing else — no explanations, punctuation, quotes, code blocks, or extra text.
@@ -183,10 +184,6 @@ pub struct IntentClassificationTrace {
 
 fn normalize_message(message: &str) -> String {
     message.to_lowercase().replace('（', "(").replace('）', ")").replace('：', ":")
-}
-
-fn contains_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
 }
 
 fn is_prompt_authoring_request(normalized_message: &str) -> bool {
