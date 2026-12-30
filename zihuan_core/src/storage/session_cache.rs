@@ -5,9 +5,11 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::Mutex as TokioMutex;
 use tokio::task::block_in_place;
 
+use crate::data_refs::RelationalDbConnection;
 use crate::error::Result;
 use crate::model_inference::llm::LLMMessage;
 use crate::qq_context::QqChatContextBackend;
+use crate::storage::context_store::{self, ContextWindow};
 use crate::storage::redis;
 use crate::storage::RedisConfig;
 
@@ -29,6 +31,7 @@ pub struct LLMMessageSessionCacheRef {
     pub sender_bucket_map: Arc<TokioMutex<HashMap<String, String>>>,
     pub default_bucket_name: Arc<TokioMutex<String>>,
     pub context_database: Arc<RwLock<Option<(String, crate::data_refs::RelationalDbConnection)>>>,
+    pending_migrations: Arc<TokioMutex<BTreeSet<String>>>,
     pub context_write_lock: Arc<TokioMutex<()>>,
     pub context_operation_locks: Arc<std::sync::Mutex<HashMap<String, Arc<TokioMutex<()>>>>>,
 }
@@ -51,6 +54,7 @@ impl LLMMessageSessionCacheRef {
             sender_bucket_map: Arc::new(TokioMutex::new(HashMap::new())),
             default_bucket_name: Arc::new(TokioMutex::new(Self::normalize_bucket_name(None))),
             context_database: Arc::new(RwLock::new(None)),
+            pending_migrations: Arc::default(),
             context_write_lock: Arc::new(TokioMutex::new(())),
             context_operation_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
@@ -162,9 +166,7 @@ impl LLMMessageSessionCacheRef {
         let database = self.context_database.read().unwrap().clone();
         if let Some((agent, connection)) = database {
             let _write = self.context_write_lock.lock().await;
-            if let Some(window) =
-                super::context_store::window(&connection, &agent, sender_id).await?
-            {
+            if let Some(window) = self.load_window(&connection, &agent, sender_id).await? {
                 self.publish_window(sender_id, &window).await?;
                 let key = self.storage_key(&self.default_bucket_name().await, sender_id);
                 if self.redis.cached_redis_url.lock().await.is_some() {
@@ -184,6 +186,37 @@ impl LLMMessageSessionCacheRef {
                 return Ok(Vec::new());
             }
         }
+        self.cached_messages(sender_id).await
+    }
+
+    pub async fn migrate_cached_window(
+        &self,
+        connection: &RelationalDbConnection,
+        agent: &str,
+        sender: &str,
+    ) -> Result<()> {
+        self.pending_migrations.lock().await.insert(sender.to_owned());
+        if !context_store::window_exists(connection, agent, sender).await? {
+            let messages = self.cached_messages(sender).await?;
+            context_store::bootstrap_window(connection, agent, sender, messages).await?;
+        }
+        self.pending_migrations.lock().await.remove(sender);
+        Ok(())
+    }
+
+    async fn load_window(
+        &self,
+        connection: &RelationalDbConnection,
+        agent: &str,
+        sender: &str,
+    ) -> Result<Option<ContextWindow>> {
+        if self.pending_migrations.lock().await.contains(sender) {
+            self.migrate_cached_window(connection, agent, sender).await?;
+        }
+        context_store::window(connection, agent, sender).await
+    }
+
+    async fn cached_messages(&self, sender_id: &str) -> Result<Vec<LLMMessage>> {
         let default_bucket_name = self.default_bucket_name().await;
         let bucket_name = {
             let sender_bucket_map = self.sender_bucket_map.lock().await;
@@ -288,7 +321,7 @@ impl LLMMessageSessionCacheRef {
             if !owns_turn && super::context_store::running(&connection, &agent, sender_id).await? {
                 return Err(crate::string_error!("cannot clear context while a turn is running"));
             }
-            let previous = super::context_store::window(&connection, &agent, sender_id).await?;
+            let previous = self.load_window(&connection, &agent, sender_id).await?;
             let mut empty = super::context_store::ContextWindow {
                 version: previous.as_ref().map_or(0, |window| window.version),
                 ..Default::default()
@@ -339,9 +372,8 @@ impl LLMMessageSessionCacheRef {
     ) -> Result<()> {
         let database = self.context_database.read().unwrap().clone();
         if let Some((agent, connection)) = database {
-            let mut window = super::context_store::window(&connection, &agent, sender_id)
-                .await?
-                .unwrap_or_default();
+            let mut window =
+                self.load_window(&connection, &agent, sender_id).await?.unwrap_or_default();
             let previous: HashMap<_, _> = window
                 .messages
                 .iter()
@@ -439,7 +471,8 @@ impl LLMMessageSessionCacheRef {
         if self.context_database.read().unwrap().is_some() {
             let _write = self.context_write_lock.lock().await;
             let (agent, connection) = self.context_database.read().unwrap().clone().unwrap();
-            let mut messages = super::context_store::window(&connection, &agent, sender_id)
+            let mut messages = self
+                .load_window(&connection, &agent, sender_id)
                 .await?
                 .unwrap_or_default()
                 .messages;
