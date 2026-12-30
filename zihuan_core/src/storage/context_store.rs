@@ -346,6 +346,26 @@ async fn record_event_inner(
     Ok(())
 }
 
+pub async fn window_exists(
+    connection: &RelationalDbConnection,
+    agent: &str,
+    sender: &str,
+) -> Result<bool> {
+    deadline("window_exists", async {
+        database!(connection, |pool, _mysql| {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM qq_chat_context_session WHERE agent_id = ? AND sender_id = ? AND window_json IS NOT NULL)",
+            )
+            .bind(agent)
+            .bind(sender)
+            .fetch_one(pool)
+            .await?;
+            Ok(exists)
+        })
+    })
+    .await
+}
+
 pub async fn window(
     connection: &RelationalDbConnection,
     agent: &str,

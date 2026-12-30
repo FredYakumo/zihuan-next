@@ -391,9 +391,8 @@ pub async fn spawn(
     if let Some(connection) = rdb_pool.as_ref() {
         zihuan_core::storage::context_store::recover(connection, &agent.id).await?;
         for sender in cache.list_sender_ids().await {
-            if zihuan_core::storage::context_store::window(connection, &agent.id, &sender)
+            if !zihuan_core::storage::context_store::window_exists(connection, &agent.id, &sender)
                 .await?
-                .is_none()
             {
                 let messages = cache.get_messages(&sender).await?;
                 zihuan_core::storage::context_store::bootstrap_window(
@@ -403,28 +402,6 @@ pub async fn spawn(
             }
         }
         *cache.context_database.write().unwrap() = Some((agent.id.clone(), connection.clone()));
-        let mut offset = 0;
-        loop {
-            let (sessions, _) = zihuan_core::storage::context_store::sessions(
-                connection, &agent.id, offset, 100, None,
-            )
-            .await?;
-            if sessions.is_empty() {
-                break;
-            }
-            for session in &sessions {
-                if let Some(window) = zihuan_core::storage::context_store::window(
-                    connection,
-                    &agent.id,
-                    &session.sender_id,
-                )
-                .await?
-                {
-                    cache.publish_window(&session.sender_id, &window).await?;
-                }
-            }
-            offset += sessions.len() as i64;
-        }
     }
     zihuan_core::qq_context::register_qq_chat_history_cache(&agent.id, Arc::clone(&cache));
 
