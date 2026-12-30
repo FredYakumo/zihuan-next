@@ -391,14 +391,11 @@ pub async fn spawn(
     if let Some(connection) = rdb_pool.as_ref() {
         zihuan_core::storage::context_store::recover(connection, &agent.id).await?;
         for sender in cache.list_sender_ids().await {
-            if !zihuan_core::storage::context_store::window_exists(connection, &agent.id, &sender)
-                .await?
-            {
-                let messages = cache.get_messages(&sender).await?;
-                zihuan_core::storage::context_store::bootstrap_window(
-                    connection, &agent.id, &sender, messages,
-                )
-                .await?;
+            if let Err(error) = cache.migrate_cached_window(connection, &agent.id, &sender).await {
+                warn!(
+                    "[service][qq_agent] context migration failed for agent={} sender={sender}, will retry on access: {error}",
+                    agent.id
+                );
             }
         }
         *cache.context_database.write().unwrap() = Some((agent.id.clone(), connection.clone()));
