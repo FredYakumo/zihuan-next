@@ -9,7 +9,7 @@ from contextlib import closing, suppress
 from email.utils import parsedate_to_datetime
 from html import unescape
 from http.client import HTTPConnection
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from urllib.request import HTTPErrorProcessor, Request, build_opener, getproxies, proxy_bypass
 
 PLUGIN_MANIFEST = {
@@ -223,9 +223,9 @@ def fetch_url_direct(args: dict, config: dict) -> dict:
             raise ValueError("仅允许读取公网网页")
     address = addresses[0]
     headers = {"User-Agent": USER_AGENT, "Host": parsed.netloc}
-    path = parsed.path or "/"
+    path = quote(parsed.path or "/", safe="/:@!$&'()*+,;=%")
     if parsed.query:
-        path += "?" + parsed.query
+        path += "?" + quote(parsed.query, safe="/?:@!$&'()*+,;=%")
     target_host = f"[{address}]" if ":" in address else address
     proxy = None
     if not proxy_bypass(host):
