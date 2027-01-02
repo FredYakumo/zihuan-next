@@ -125,6 +125,8 @@ jobs:
       - name: Build zihuan_next for Native embedding
         run: cargo build --release -p zihuan_service --bin zihuan_next
       - name: Build desktop installers
+        env:
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}
         uses: tauri-apps/tauri-action@v0
         with:
           projectPath: zihuan_composer_gui
@@ -134,6 +136,8 @@ jobs:
           ZIHUAN_ALLOW_MISSING_NEXT: "1"
         run: cargo test -p zihuan_composer_gui desktop_assets_preserve_css_and_javascript_content_types
       - name: Build CLI and TUI executable
+        env:
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}
         run: cargo build --release -p zihuan_composer
       - name: Upload Composer executable and installers
         uses: actions/upload-artifact@v4
