@@ -38,7 +38,8 @@ fn emit_embedded_next(manifest_dir: &Path) {
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
         .unwrap_or(false);
     let source = embedded_source(manifest_dir, allow_missing);
-    let body = match source {
+    let source_available = source.is_some();
+    let mut body = match source {
         Some(source) => {
             println!("cargo:rerun-if-changed={}", source.display());
             let embedded = out_dir.join("zihuan_next_embedded");
@@ -60,7 +61,57 @@ fn emit_embedded_next(manifest_dir: &Path) {
                 .to_string()
         }
     };
+    body.push_str("pub static RESOURCES: &[(&str, &[u8])] = &[\n");
+    if source_available {
+        let root = manifest_dir.parent().expect("workspace root");
+        for name in ["dag_nodes", "plugins", "sub_agents", "scheduled_jobs", "package.json"] {
+            embed_resource(&root.join(name), name, &mut body);
+        }
+        for file in [
+            "engine.mjs",
+            "engine_runtime.py",
+            "zihuan_sdk.mjs",
+            "zihuan_sdk.py",
+            "package.json",
+        ] {
+            let name = format!("dynamic_script_engine/{file}");
+            embed_resource(&root.join(&name), &name, &mut body);
+        }
+        embed_resource(
+            &root.join("build_support/release/pyproject.toml"),
+            "pyproject.toml",
+            &mut body,
+        );
+    }
+    body.push_str("];\n");
     std::fs::write(&output, body).expect("write embedded_next.rs");
+}
+
+fn embed_resource(path: &Path, relative: &str, body: &mut String) {
+    println!("cargo:rerun-if-changed={}", path.display());
+    if path.is_file() {
+        body.push_str(&format!("({relative:?}, include_bytes!({path:?})),\n"));
+        return;
+    }
+    let mut entries = std::fs::read_dir(path)
+        .unwrap_or_else(|error| panic!("无法读取运行资源 {}：{error}", path.display()))
+        .map(|entry| entry.expect("读取运行资源失败").path())
+        .collect::<Vec<_>>();
+    entries.sort();
+    for entry in entries {
+        let name = entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("运行资源路径需要 UTF-8");
+        if entry.is_symlink()
+            || name.starts_with('.')
+            || matches!(name, "__pycache__" | "node_modules" | "uv.lock")
+            || name.ends_with(".pyc")
+        {
+            continue;
+        }
+        embed_resource(&entry, &format!("{relative}/{name}"), body);
+    }
 }
 
 fn embedded_source(manifest_dir: &Path, allow_missing: bool) -> Option<PathBuf> {
@@ -101,7 +152,7 @@ fn embedded_source(manifest_dir: &Path, allow_missing: bool) -> Option<PathBuf> 
 
 fn expected_binary_path() -> Option<PathBuf> {
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").ok()?);
-    let profile_dir = out_dir.ancestors().nth(3)?.to_path_buf();
+    let profile_dir = out_dir.ancestors().find(|dir| dir.ends_with("build"))?.parent()?;
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let name = if target_os == "windows" {
         "zihuan_next.exe"

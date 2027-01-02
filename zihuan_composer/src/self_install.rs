@@ -235,19 +235,33 @@ async fn install_impl(
     set_running(component, true).await
 }
 
+pub(crate) fn default_docker_image() -> String {
+    let namespace = option_env!("DOCKERHUB_NAMESPACE")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("fredyakumo");
+    format!("docker.io/{namespace}/zihuan-next:latest")
+}
+
 fn zihuan_compose(metadata: &Value, host: &str, port: u64) -> Result<String, String> {
+    let default_image = default_docker_image();
     let image = metadata
         .get("image")
         .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or("请填写紫幻 Docker 镜像名称（也可先在仓库执行 docker build -f docker/Dockerfile -t zihuan-next .）")?;
-    let compose = json!({"services": {"zihuan": {
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&default_image);
+    let mut compose = json!({"services": {"zihuan": {
         "image": image,
         "restart": "unless-stopped",
         "ports": [format!("{host}:{port}:9951")],
         "environment": {"ZIHUAN_HOST": "0.0.0.0", "ZIHUAN_PORT": "9951", "XDG_CONFIG_HOME": "/data/config"},
         "volumes": ["./data:/data", "./plugins:/app/plugins", "./sub_agents:/app/sub_agents", "./scheduled_jobs:/app/scheduled_jobs"]
     }}});
+    if image == default_image {
+        compose["services"]["zihuan"]["pull_policy"] = json!("always");
+        compose["services"]["zihuan"]["platform"] = json!("linux/amd64");
+    }
     serde_yaml::to_string(&compose).map_err(|error| error.to_string())
 }
 
@@ -452,6 +466,15 @@ async fn extract_embedded(destination: &Path) -> Result<(), String> {
     } else {
         "zihuan_next"
     };
+    for &(relative, contents) in crate::embedded_next::RESOURCES {
+        let path = destination.join(relative);
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(|error| error.to_string())?;
+        }
+        tokio::fs::write(&path, contents)
+            .await
+            .map_err(|error| format!("无法安装运行资源 {relative}：{error}"))?;
+    }
     let path = destination.join(filename);
     tokio::fs::write(&path, bytes).await.map_err(|error| error.to_string())?;
     #[cfg(unix)]

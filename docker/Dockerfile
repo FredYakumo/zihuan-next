@@ -1,5 +1,6 @@
 # ---- Build frontend ----
-FROM node:22-slim AS frontend-builder
+FROM node:22-slim AS node-runtime
+FROM node-runtime AS frontend-builder
 
 RUN corepack enable && corepack prepare pnpm@10.22.0 --activate
 
@@ -87,7 +88,7 @@ RUN find /plugins -depth -type d -name "__pycache__" -exec rm -rf {} + && \
     find /plugins \( -name "uv.lock" -o -name ".python-version" \) -delete
 
 # ---- Runtime ----
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS runtime
 
 # libstdc++6 is required by the Node binary copied from the frontend stage.
 # python3 (3.11 on bookworm) + python3-venv back the default `uv_project`
@@ -102,13 +103,25 @@ RUN apt-get update && apt-get install -y \
     python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=frontend-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uvx /usr/local/bin/uvx
 ENV UV_PYTHON_PREFERENCE=only-system \
     UV_PYTHON_DOWNLOADS=never
 
 WORKDIR /app
+
+ENV ZIHUAN_HOST=0.0.0.0
+ENV ZIHUAN_PORT=9951
+
+EXPOSE 9951
+
+CMD ["./zihuan_next"]
+
+FROM runtime AS release-image
+COPY zihuan_next/ /app/
+
+FROM runtime AS source-image
 
 # Same layout as the CI release package: the workspace root is the process CWD
 # and the script engine resolves dag_nodes/ and package.json relative to it.
@@ -125,10 +138,3 @@ COPY dynamic_script_engine/engine.mjs \
      dynamic_script_engine/zihuan_sdk.py \
      dynamic_script_engine/package.json \
      /app/dynamic_script_engine/
-
-ENV ZIHUAN_HOST=0.0.0.0
-ENV ZIHUAN_PORT=9951
-
-EXPOSE 9951
-
-CMD ["./zihuan_next"]

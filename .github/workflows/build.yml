@@ -47,7 +47,6 @@ jobs:
       (github.event_name == 'push' &&
         (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))) &&
       (needs.validate-release-tag.result == 'success' || needs.validate-release-tag.result == 'skipped')
-    name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     env:
       CUDA_COMPUTE_CAP: ${{ matrix.cuda_compute_cap }}
@@ -224,3 +223,37 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
           files: release/*
+
+  publish-docker:
+    name: Publish Docker Hub image
+    needs: release
+    runs-on: ubuntu-22.04
+    env:
+      IMAGE: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}/zihuan-next
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Linux-x86_64-cpu
+          path: package
+
+      - name: Build and verify release image
+        run: |
+          tar -xJf "package/zihuan_next-${GITHUB_REF_NAME}-Linux-x86_64-cpu.tar.xz" -C package
+          docker build --target release-image -f docker/Dockerfile -t "$IMAGE:$GITHUB_REF_NAME" package
+          docker run --rm "$IMAGE:$GITHUB_REF_NAME" ./zihuan_next --version
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push release tags
+        run: |
+          docker push "$IMAGE:$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            docker tag "$IMAGE:$GITHUB_REF_NAME" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi
