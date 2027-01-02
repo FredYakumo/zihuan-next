@@ -452,6 +452,15 @@ async fn extract_embedded(destination: &Path) -> Result<(), String> {
     } else {
         "zihuan_next"
     };
+    for &(relative, contents) in crate::embedded_next::RESOURCES {
+        let path = destination.join(relative);
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(|error| error.to_string())?;
+        }
+        tokio::fs::write(&path, contents)
+            .await
+            .map_err(|error| format!("无法安装运行资源 {relative}：{error}"))?;
+    }
     let path = destination.join(filename);
     tokio::fs::write(&path, bytes).await.map_err(|error| error.to_string())?;
     #[cfg(unix)]
