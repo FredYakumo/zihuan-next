@@ -4,11 +4,12 @@ import re
 import socket
 import ssl
 import time
+from base64 import b64encode
 from contextlib import closing, suppress
 from email.utils import parsedate_to_datetime
 from html import unescape
 from http.client import HTTPConnection
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPErrorProcessor, Request, build_opener, getproxies, proxy_bypass
 
 PLUGIN_MANIFEST = {
@@ -220,20 +221,41 @@ def fetch_url_direct(args: dict, config: dict) -> dict:
         ip = ipaddress.ip_address(address)
         if not ip.is_global or ip.is_multicast or ip.is_reserved:
             raise ValueError("仅允许读取公网网页")
-    headers = {"User-Agent": USER_AGENT}
-    if getproxies().get(parsed.scheme) and not proxy_bypass(host):
-        request = Request(url, headers=headers)
-        with build_opener(_NoRedirect()).open(request, timeout=_remaining(deadline)) as response:
-            text = _page(response, deadline)
+    address = addresses[0]
+    headers = {"User-Agent": USER_AGENT, "Host": parsed.netloc}
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    target_host = f"[{address}]" if ":" in address else address
+    proxy = None
+    if not proxy_bypass(host):
+        proxy_url = getproxies().get(parsed.scheme)
+        if proxy_url:
+            proxy = urlsplit(proxy_url if "://" in proxy_url else "http://" + proxy_url)
+    if proxy is not None:
+        if proxy.scheme != "http" or not proxy.hostname:
+            raise ValueError("不支持该代理类型")
+        proxy_headers = {}
+        if proxy.username is not None:
+            credentials = f"{unquote(proxy.username)}:{unquote(proxy.password or '')}"
+            proxy_headers["Proxy-Authorization"] = "Basic " + b64encode(credentials.encode()).decode()
+        with closing(HTTPConnection(proxy.hostname, proxy.port or 80, timeout=_remaining(deadline))) as connection:
+            if parsed.scheme == "https":
+                tunnel_headers = {"Host": f"{target_host}:{port}", **proxy_headers}
+                connection.set_tunnel(address, port, headers=tunnel_headers)
+                connection.connect()
+                connection.sock = ssl.create_default_context().wrap_socket(connection.sock, server_hostname=host)
+                connection.request("GET", path, headers=headers)
+            else:
+                headers.update(proxy_headers)
+                connection.request("GET", f"http://{target_host}:{port}{path}", headers=headers)
+            with connection.getresponse() as response:
+                text = _page(response, deadline)
     else:
-        with closing(HTTPConnection(addresses[0], port, timeout=_remaining(deadline))) as connection:
+        with closing(HTTPConnection(address, port, timeout=_remaining(deadline))) as connection:
             connection.connect()
             if parsed.scheme == "https":
                 connection.sock = ssl.create_default_context().wrap_socket(connection.sock, server_hostname=host)
-            headers["Host"] = parsed.netloc
-            path = parsed.path or "/"
-            if parsed.query:
-                path += "?" + parsed.query
             connection.request("GET", path, headers=headers)
             with connection.getresponse() as response:
                 text = _page(response, deadline)
